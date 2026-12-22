@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Inspect a Keel sysext: a built image (<name>-<level>-<arch>.raw) or a
+# Inspect a Keel sysext: a built image (keel-<name>-<level>-<arch>.raw) or a
 # checked-out artifact tree, and check what `systemd-sysext` and the `ujust`
 # recipes (files/just/lib/keel-common.sh, check_level) rely on.
 #
@@ -15,12 +15,17 @@
 # `systemd-dissect --copy-from`, which needs root, and skips the unit checks.
 #
 # Checks:
+#   - NAME starts with keel- (systemd-sysext matches extension-release.<name> to
+#     the image file name, so the prefix is part of the name).
 #   - extension-release.<name> exists, has ID, SYSEXT_LEVEL, SYSEXT_ID,
 #     SYSEXT_VERSION_ID and ARCHITECTURE, and they match NAME, LEVEL, ARCH,
 #     and the host ID (default keel).
 #   - the content is below usr/ (and opt/) only.
 #   - every system or user unit with an [Install] section is disabled by a
 #     preset file shipped in the image, and nothing is enabled by .wants links.
+#   - no newuidmap/newgidmap in the image: the base image owns them and gives
+#     them file capabilities (elements/keel/capabilities.bst). Rootless Docker
+#     needs those; on a host, `just check-caps` checks the image.
 #   - image: sha256 file next to it (if any) matches, dm-verity hash verifies.
 # Exit status is 0 when every check passed.
 set -euo pipefail
@@ -64,12 +69,12 @@ offset=0
 if [[ -f "${target}" ]]; then
     mode=image
     base="$(basename -- "${target}")"
-    if [[ "${base}" =~ ^([a-z0-9]+)-([A-Za-z0-9._]+)-(x86_64|aarch64)\.raw$ ]]; then
+    if [[ "${base}" =~ ^(keel-[a-z0-9]+)-([A-Za-z0-9._]+)-(x86_64|aarch64)\.raw$ ]]; then
         : "${name:=${BASH_REMATCH[1]}}"
         : "${level:=${BASH_REMATCH[2]}}"
         : "${arch:=${BASH_REMATCH[3]}}"
     else
-        fail "file name '${base}' is not <name>-<level>-<arch>.raw"
+        fail "file name '${base}' is not keel-<name>-<level>-<arch>.raw"
     fi
 fi
 
@@ -158,6 +163,11 @@ if [[ -z "${relname}" && "${can_list}" -eq 1 ]]; then
 fi
 [[ -n "${relname}" ]] || { echo "verify.sh: cannot tell the extension name; pass --name" >&2; exit 2; }
 
+if [[ ! "${relname}" =~ ^keel-[a-z0-9]+$ ]]; then
+    echo "verify.sh: extension name '${relname}' must be keel-<name>" >&2
+    exit 2
+fi
+
 relfile="/usr/lib/extension-release.d/extension-release.${relname}"
 if ! get_file "${relfile}" >"${tmp}/release"; then
     fail "${relfile} is missing"
@@ -228,6 +238,15 @@ if [[ "${can_list}" -eq 1 ]]; then
     else
         ok "content is below usr/ and opt/ only"
     fi
+
+    for idmap in newuidmap newgidmap; do
+        for d in /usr/bin /usr/sbin; do
+            if grep -qx "${idmap}" < <(list_dir "${d}" 2>/dev/null || true); then
+                fail "${d}/${idmap} is in the image; the base image provides it with capabilities (see just check-caps)"
+            fi
+        done
+    done
+    ok "no newuidmap/newgidmap in the image (the base gives them cap_setuid,cap_setgid=ep; check with: just check-caps)"
 
     for scope in system user; do
         udir="/usr/lib/systemd/${scope}"

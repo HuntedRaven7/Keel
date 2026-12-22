@@ -1,6 +1,6 @@
 # The Tailscale sysext (issue #19): tailscaled and tailscale from the official
 # static tarball at pkgs.tailscale.com (sha256 checked against the .sha256 file
-# published next to it). Image name: tailscale (`ujust tailscale`).
+# published next to it). Image name: keel-tailscale (`ujust tailscale`).
 # The unit is files/tailscale/tailscaled.service, disabled by preset.
 # To bump: change tailscale-version, both URLs and both refs.
 kind: manual
@@ -9,7 +9,7 @@ kind: manual
 
 variables:
   tailscale-version: 1.106.6
-  extension: tailscale
+  extension: keel-tailscale
   extension-version: '%{tailscale-version}'
 
 sources:

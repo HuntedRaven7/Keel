@@ -2,7 +2,7 @@
 # and Buildx from the official static releases, plus the rootless extras
 # (dockerd-rootless.sh, dockerd-rootless-setuptool.sh, rootlesskit).
 # Adapted from Dakota's elements/bluefin/docker.bst (projectbluefin/dakota#2206,
-# MIT). Image name: docker (`ujust docker`). See docs/sysexts-build.md.
+# MIT). Image name: keel-docker (`ujust docker`). See docs/sysexts-build.md.
 #
 # Every source is pinned by sha256. To bump Docker, edit docker-version, the
 # four docker_static URLs and refs, and check the Compose and Buildx pins below
@@ -14,7 +14,7 @@ kind: manual
 
 variables:
   docker-version: 29.10.2
-  extension: docker
+  extension: keel-docker
   extension-version: '%{docker-version}'
 
 sources:

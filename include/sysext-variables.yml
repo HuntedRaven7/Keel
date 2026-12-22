@@ -1,25 +1,17 @@
-# Shared by every sysext element (through include/sysext-release.yml) and, when
-# the host os-release gets SYSEXT_LEVEL, by elements/keel/os-release.bst.
+# Shared by every sysext element (through include/sysext-release.yml).
 # Adapted from Dakota's include/sysext-variables.yml (MIT).
 #
-# sysext-level is the match key between host and extension. systemd-sysext
-# merges an image only if its extension-release SYSEXT_LEVEL equals the host's
-# (and ID matches). `ujust` checks the same equality before it merges
-# (files/just/lib/keel-common.sh, check_level). The value is also the release
-# tag of the published images: sysext-<level>. Undecided in ADR 0005 (#5):
-# this file follows Dakota (the freedesktop-sdk branch, for example 25.08).
-# To use another key, change it here only.
+# sysext-level is not defined here. It is the project variable in
+# include/keel.yml (ADR 0005, issue #5, value '26.08'), the same one that
+# elements/keel/os-release.bst writes as SYSEXT_LEVEL on the host.
+# systemd-sysext merges an image only if its extension-release SYSEXT_LEVEL
+# equals the host's (and ID matches). `ujust` checks the same equality before
+# it merges (files/just/lib/keel-common.sh, check_level). The value is also the
+# release tag of the published images: sysext-<level>. To change it, edit
+# include/keel.yml only; `just check-sysext-level` guards it.
 #
 # This file is a flat variables map, included under `variables:`.
-#
-# The host side is not wired yet: elements/keel/os-release.bst does not write
-# SYSEXT_LEVEL, so `ujust docker` refuses to run on the current image. Add
-#   (@): include/sysext-variables.yml   under its `variables:`, and
-#   SYSEXT_LEVEL="%{sysext-level}"      to its os-release
-# in the PR that settles ADR 0005.
-(@): freedesktop-sdk.bst:include/repo_branches.yml
 
-sysext-level: '%{freedesktop-sdk-flatpak-branch}'
 # ID= of the host os-release (elements/keel/os-release.bst, ID="keel").
 # systemd-sysext refuses an extension whose ID differs from the host's.
 sysext-os-id: keel

@@ -1,6 +1,6 @@
 # The NetBird sysext (issue #20): the netbird client (CLI and daemon in one
 # binary) from the official GitHub release. No UI, no server and no enrollment
-# scripts. Image name: netbird (`ujust netbird`). The unit is
+# scripts. Image name: keel-netbird (`ujust netbird`). The unit is
 # files/netbird/netbird.service (from Dakota, with an [Install] section),
 # disabled by preset.
 # To bump: change netbird-version, both URLs and both refs (the release's
@@ -11,7 +11,7 @@ kind: manual
 
 variables:
   netbird-version: 0.85.2
-  extension: netbird
+  extension: keel-netbird
   extension-version: '%{netbird-version}'
 
 sources:

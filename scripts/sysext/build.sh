@@ -2,15 +2,17 @@
 # Build a Keel sysext image from a BuildStream element.
 #
 # Usage: build.sh [--arch x86_64|aarch64] [--output DIR] [--tree DIR] [--build] NAME
-#   NAME      docker | tailscale | netbird  (elements/sysext/keel-NAME.bst)
+#   NAME      keel-docker | keel-tailscale | keel-netbird  (elements/sysext/NAME.bst)
 #   --tree    use an artifact tree you already checked out (skips bst)
 #   --build   run `bst build` on the element first
 #   --output  where the image goes (default: .build-out/sysext)
 #
 # Output, in --output: <name>-<level>-<arch>.raw and <name>-<level>-<arch>.raw.sha256
-# (content "<hex>  <image>"). This is the naming `ujust` downloads
-# (docs/ujust.md on PR #25, PROPOSED): release tag sysext-<level>, installed as
-# /var/lib/extensions/<name>.raw. <level> is the SYSEXT_LEVEL that the element
+# (content "<hex>  <image>"), for example keel-docker-26.08-x86_64.raw. This is the
+# naming `ujust` downloads (docs/ujust.md on PR #25, PROPOSED): release tag
+# sysext-<level>, installed as /var/lib/extensions/<name>.raw. The name carries the
+# keel- prefix because systemd-sysext needs extension-release.<name> to match the
+# image file name. <level> is the SYSEXT_LEVEL that the element
 # wrote into extension-release.<name>; <arch> is uname -m style.
 #
 # Environment:
@@ -23,6 +25,8 @@
 #                   signed (systemd-repart --make-ddi=sysext). The hosts must trust the
 #                   certificate (/usr/lib/verity.d/), which Keel does not ship yet, so
 #                   the default is an unsigned image. Never keep the key in the repository.
+#                   Signing is a later step (ADR 0008, issue #33); these two variables
+#                   are only the hook for it.
 #
 # Needs: systemd-repart (>= 256, tested with 262), mkfs.erofs (erofs-utils with
 # zstd), sha256sum. No root: systemd-repart --offline=yes.
@@ -57,8 +61,8 @@ done
 [[ -n "${name}" ]] || { usage >&2; exit 2; }
 
 case "${name}" in
-    docker | tailscale | netbird) ;;
-    *) echo "build.sh: unknown sysext '${name}' (docker, tailscale, netbird)" >&2; exit 2 ;;
+    keel-docker | keel-tailscale | keel-netbird) ;;
+    *) echo "build.sh: unknown sysext '${name}' (keel-docker, keel-tailscale, keel-netbird; the keel- prefix is required)" >&2; exit 2 ;;
 esac
 case "${arch}" in
     x86_64) repart_arch=x86-64 ;;
@@ -66,7 +70,7 @@ case "${arch}" in
     *) echo "build.sh: unsupported architecture '${arch}'" >&2; exit 2 ;;
 esac
 
-element="sysext/keel-${name}.bst"
+element="sysext/${name}.bst"
 
 cd "${root}"
 if [[ -z "${tree}" ]]; then

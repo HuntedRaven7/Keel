@@ -11,8 +11,9 @@ anything to GitHub Releases yet.
 ## Layout
 
 ```
-include/sysext-variables.yml   sysext-level, sysext-os-id, sysext-arch (one place)
+include/sysext-variables.yml   sysext-os-id, sysext-arch (sysext-level is in include/keel.yml)
 include/sysext-release.yml     writes usr/lib/extension-release.d/extension-release.<name>
+                               (<name> is keel-docker, keel-tailscale or keel-netbird)
 include/keel.yml               also holds the docker_static source alias
 elements/sysext/
   keel-docker.bst              Docker Engine, containerd, runc, Compose, Buildx, rootless extras
@@ -21,7 +22,7 @@ elements/sysext/
 files/docker/                  units, presets, sysusers, tmpfiles, modules-load, sysctl
 files/tailscale/               tailscaled.service, preset
 files/netbird/                 netbird.service, preset
-scripts/sysext/build.sh        element -> <name>-<level>-<arch>.raw + .sha256
+scripts/sysext/build.sh        element -> keel-<name>-<level>-<arch>.raw + .sha256
 scripts/sysext/verify.sh       inspect an image or a checked-out tree
 scripts/sysext/repart.d/       systemd-repart definitions for the unsigned image
 ```
@@ -53,29 +54,20 @@ EXTENSION_RELOAD_MANAGER=1
 | `EXTENSION_RELOAD_MANAGER=1` | PID 1 reloads after a merge so it finds the new units. | `systemd-sysext` |
 
 The file name must be `extension-release.<name>` with `<name>` equal to the image
-name (`docker`, `tailscale`, `netbird`), because `ujust` installs the image as
-`/var/lib/extensions/<name>.raw` and reads that exact file from it.
+name (`keel-docker`, `keel-tailscale`, `keel-netbird`). `systemd-sysext` requires it:
+it reads `extension-release.<name>` for the image `<name>.raw`, and an image whose
+file does not match is not merged. `ujust` installs the image as
+`/var/lib/extensions/<name>.raw` and reads that exact file from it. The `keel-` prefix
+is also what `build.sh` and `verify.sh` require; they reject names without it.
 
 ### SYSEXT_LEVEL
 
-`sysext-level` in `include/sysext-variables.yml` is `%{freedesktop-sdk-flatpak-branch}`,
-which is `26.08` at the Dakota pin. This is what Dakota does
-(`include/sysext-variables.yml` in dakota#2206). The match key is still undecided in
-ADR 0005 (#5); to change it, edit that one line.
-
-The host side is not done. `elements/keel/os-release.bst` does not write
-`SYSEXT_LEVEL`, and `ujust` stops with "/etc/os-release has no SYSEXT_LEVEL" until
-it does. The change is small and belongs to the PR that settles ADR 0005:
-
-```yaml
-variables:
-  (@): include/sysext-variables.yml
-...
-      SYSEXT_LEVEL="%{sysext-level}"
-```
-
-in that element, so host and extensions read the same variable. That file is
-outside this PR on purpose.
+`sysext-level` is the project variable in `include/keel.yml` (`'26.08'`, added by PR #27).
+`include/sysext-variables.yml` does not define its own. `elements/keel/os-release.bst`
+writes the same variable as `SYSEXT_LEVEL` on the host, so host and extensions cannot
+disagree. It follows the freedesktop-sdk branch that Dakota tracks, and
+`just check-sysext-level` fails when they differ. To change it, edit `include/keel.yml`
+only. `sysext-os-id` is `keel`, the `ID=` of `elements/keel/os-release.bst`.
 
 ## Building
 
@@ -85,16 +77,17 @@ BuildStream, as Dakota does:
 
 ```
 # in the bst2 container, as `just bst` does
-BST="just bst" scripts/sysext/build.sh --build docker
+BST="just bst" scripts/sysext/build.sh --build keel-docker
 # or with a local BuildStream that has the Dakota plugins
-scripts/sysext/build.sh --build tailscale
+scripts/sysext/build.sh --build keel-tailscale
 # from a tree you already checked out
-scripts/sysext/build.sh --tree path/to/tree netbird
+scripts/sysext/build.sh --tree path/to/tree keel-netbird
 ```
 
-Output in `.build-out/sysext/` (ignored by git): `docker-26.08-x86_64.raw` and
-`docker-26.08-x86_64.raw.sha256` (`<hex>  <file>`). This is the naming proposed
-in `docs/ujust.md` (release tag `sysext-<level>`, asset `<name>-<level>-<arch>.raw`).
+Output in `.build-out/sysext/` (ignored by git): `keel-docker-26.08-x86_64.raw` and
+`keel-docker-26.08-x86_64.raw.sha256` (`<hex>  <file>`). This is the naming proposed
+in `docs/ujust.md` (release tag `sysext-<level>`, asset `<name>-<level>-<arch>.raw`,
+with `<name>` = `keel-docker`, `keel-tailscale` or `keel-netbird`).
 
 `build.sh` runs `systemd-repart --offline=yes` as a normal user with
 `mkfs.erofs` (zstd). The image is a GPT disk with an EROFS root partition and a
@@ -103,35 +96,35 @@ built-in `--make-ddi=sysext` without the signature partition). With
 `SOURCE_DATE_EPOCH` fixed (default 0) and a seed derived from name, level, arch
 and version, the same inputs give the same image and the same sha256.
 
-Signing: with `VERITY_KEY` and `VERITY_CERT` set, `build.sh` uses
-`--make-ddi=sysext` and signs the root hash. Hosts would then need the certificate
-under `/usr/lib/verity.d/`, which Keel does not ship, so the default is unsigned and
-no key handling is in the repository. Dakota signs outside BuildStream with a
-disposable key and publishes a signed `SHA256SUMS` (`files/sysext-catalog/build.py`,
-`sign_*.py`). Keel verifies only the sha256 so far; signing is part of #4 and #5.
+Signing is a later step (ADR 0008, issue #33) and is not implemented. The design hook
+is `VERITY_KEY` and `VERITY_CERT` in `build.sh`, both optional: when both are set it
+uses `--make-ddi=sysext` and signs the root hash; otherwise the image is unsigned.
+Hosts would need the certificate under `/usr/lib/verity.d/`, which Keel does not ship,
+and no key handling is in the repository. Until then Keel verifies only the sha256.
 
 ### Checking an image
 
 ```
-scripts/sysext/verify.sh docker-26.08-x86_64.raw
-scripts/sysext/verify.sh --name docker --level 26.08 --arch x86_64 path/to/tree
+scripts/sysext/verify.sh keel-docker-26.08-x86_64.raw
+scripts/sysext/verify.sh --name keel-docker --level 26.08 --arch x86_64 path/to/tree
 ```
 
 It reads the image without root (`sfdisk`, `dump.erofs`, `veritysetup`) and checks:
 the extension-release file and every key above against the file name and
-`ID=keel`; that content is only below `usr/` and `opt/`; that every unit with an
+`ID=keel` (the name must start with `keel-`); that content is only below `usr/` and `opt/`; that every unit with an
 `[Install]` section has a `disable` preset in the image and no `.wants` link
 enables anything; that the `.sha256` file matches; and that the dm-verity hash
-tree verifies against the partition UUIDs. Without `dump.erofs` it falls back to
+tree verifies against the partition UUIDs; and that the image holds no
+`newuidmap` or `newgidmap` (see Rootless Docker). Without `dump.erofs` it falls back to
 `systemd-dissect --copy-from` (root) for the release file only.
 
 ## What the sysexts contain
 
-All units are disabled by a preset shipped in the sysext. `ujust <name>` enables them.
+All units are disabled by a preset shipped in the sysext. `ujust <name>` enables them (the recipe is `ujust docker`, the image `keel-docker`).
 `systemd-sysext` does not apply presets, so a merged unit is also off simply because
 nothing links it; the preset keeps it off after `systemctl preset-all`.
 
-### Docker (`docker`, #15)
+### Docker (`keel-docker`, #15)
 
 Pinned official static releases (sha256 in the element):
 
@@ -160,8 +153,10 @@ Installed to `/usr/bin` and `/usr/libexec/docker/cli-plugins/`. Units in
 
 Differences from Dakota's `files/docker/`: the setup unit; `docker.service`
 requires it; `/usr/bin/kill` instead of `/bin/kill`; the `modprobe overlay` line is
-dropped from `containerd.service` (the setup unit loads it); IPv6 forwarding is
-not enabled (it would turn off router advertisements on the host's interfaces).
+dropped from `containerd.service` (the setup unit loads it); IPv6 forwarding
+(`net.ipv6.conf.all.forwarding`) is not enabled: it would turn off router
+advertisements on the host's interfaces. IPv4 forwarding is also set by the base
+image (`90-keel-sysctl.conf`, PR #24).
 
 **Coexistence with Podman.** Docker listens on `/run/docker.sock`, keeps data in
 `/var/lib/docker` and `/var/lib/containerd` and bridges on `docker0`. Podman uses
@@ -169,7 +164,10 @@ not enabled (it would turn off router advertisements on the host's interfaces).
 host has `crun`; the sysext adds `runc` and `containerd`, which the host does not
 have, so nothing is shadowed by the merge. Not tested at run time.
 
-**Firewall (from reading PR #24's ruleset, not tested).** `--firewall-backend=nftables`
+**Daemon configuration.** The sysext ships no `/etc/docker/daemon.json`. CDI (Container
+Device Interface) support is on by default in Docker 29, so nothing has to be set for it.
+
+**Firewall (from reading PR #24's ruleset, not tested; no Keel firewall rules are added).** `--firewall-backend=nftables`
 makes Docker manage its own nftables tables, so it needs no iptables front end and
 Keel's table `inet keel` is not edited. A published port is DNATed in prerouting and
 then goes through the forward hook, where `inet keel` has policy `accept`; the `input`
@@ -191,7 +189,7 @@ What the host provides (all in the Keel image; none are in the sysext):
 
 | Need | From |
 | --- | --- |
-| `newuidmap`, `newgidmap` | shadow (`freedesktop-sdk.bst:components/shadow.bst`). The BuildStream artifact has them as plain 0755 files. They only work when setuid root or with file capabilities in the final image. How the Keel image sets that is not checked here; Podman rootless needs the same. |
+| `newuidmap`, `newgidmap` | shadow (`freedesktop-sdk.bst:components/shadow.bst`). The base image gives both `cap_setuid,cap_setgid=ep` file capabilities (`elements/keel/capabilities.bst`, PR #27), as Podman rootless needs. The sysext ships neither, and `verify.sh` fails if an image contains them. Check the built base image with `just check-caps`. |
 | `iptables` command (the setuptool checks for it and fails without it, unless run with `--skip-iptables`; `ujust docker-rootless` does not pass that) | `freedesktop-sdk.bst:components/iptables.bst`, nft-based |
 | a rootlesskit network driver | `pasta` from `components/passt.bst` (autodetected; slirp4netns is not packaged in freedesktop-sdk). Without it rootlesskit v3 falls back to its built-in `gvisor-tap-vsock`. To choose, add `Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=gvisor-tap-vsock` in a user drop-in. |
 | subuid and subgid ranges | `ujust docker-rootless` adds `100000-165535` for the user with `usermod`. By hand: `sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 USER`. |
@@ -203,7 +201,7 @@ socket in the same directory (`podman/podman.sock`). The tool creates a `rootles
 docker CLI context and selects it. Ports below 1024 need
 `net.ipv4.ip_unprivileged_port_start`, which Keel does not change.
 
-### Tailscale (`tailscale`, #19)
+### Tailscale (`keel-tailscale`, #19)
 
 `tailscale` and `tailscaled` from `pkgs.tailscale.com/stable` (1.106.6, sha256 equal to
 the `.sha256` files published there). `tailscaled.service` is based on the unit in the
@@ -211,10 +209,10 @@ tarball with `/usr/bin` paths. Dakota's sysext removes the `[Install]` section a
 `ujust tailscale` runs `systemctl enable --now tailscaled.service`, which fails without
 one, so this unit keeps it and the preset disables it. Settings: `/etc/default/tailscaled`
 (`PORT`, `FLAGS`, optional file). State in `/var/lib/tailscale`. Subnet routing or exit
-node use needs `net.ipv4.ip_forward = 1`, which the Docker sysext sets and Tailscale
-does not.
+node use needs `net.ipv4.ip_forward = 1`, which the base image sets
+(`90-keel-sysctl.conf`, PR #24).
 
-### NetBird (`netbird`, #20)
+### NetBird (`keel-netbird`, #20)
 
 The `netbird` client from the GitHub release (0.85.2): no UI, no server, no enrollment
 scripts, as in Dakota. `netbird.service` is Dakota's with three changes: an `[Install]`
