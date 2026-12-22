@@ -1,7 +1,10 @@
 # Hardware enablement overlay (issue #8): files/hardware/ from PR #24.
-# Install paths are the `# Install:` header of each file. Edit the file list
-# here when files/hardware/ gains a file; do not edit files/hardware/ from this
-# element's PR.
+# Install paths are the "Install paths" table in docs/hardware.md (PR #24).
+# Edit the file list here when files/hardware/ gains a file; do not edit
+# files/hardware/ from this element's PR.
+# The preset enables systemd-timesyncd, which freedesktop-sdk's systemd element
+# ships (units, sysusers entry); irqbalance, tuned and chrony are not enabled
+# because no element exists for them (issue #38).
 kind: manual
 
 sources:
