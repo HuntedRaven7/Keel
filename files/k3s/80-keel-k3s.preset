@@ -1,0 +1,4 @@
+# Install: /usr/lib/systemd/system-preset/80-keel-k3s.preset
+# Merging the extension must not start k3s. `ujust kubernetes k3s` enables k3s.service.
+disable k3s.service
+disable k3s-agent.service

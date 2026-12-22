@@ -1,0 +1,33 @@
+# Install: /usr/lib/systemd/system/k3s.service
+# Adapted from the unit that the k3s install script (get.k3s.io) writes, with
+# /usr/bin/k3s instead of /usr/local/bin/k3s. The install script is not used.
+# Configuration: /etc/rancher/k3s/config.yaml and config.yaml.d/*.yaml.
+# Extra environment: /etc/default/k3s, /etc/sysconfig/k3s or /etc/systemd/system/k3s.service.env.
+[Unit]
+Description=Lightweight Kubernetes (k3s server)
+Documentation=https://docs.k3s.io
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+EnvironmentFile=-/etc/default/%N
+EnvironmentFile=-/etc/sysconfig/%N
+EnvironmentFile=-/etc/systemd/system/%N.env
+KillMode=process
+Delegate=yes
+LimitNOFILE=1048576
+LimitNPROC=infinity
+LimitCORE=infinity
+TasksMax=infinity
+TimeoutStartSec=0
+Restart=always
+RestartSec=5s
+ExecStartPre=/bin/sh -xc '! /usr/bin/systemctl is-enabled --quiet nm-cloud-setup.service 2>/dev/null'
+ExecStartPre=-/sbin/modprobe br_netfilter
+ExecStartPre=-/sbin/modprobe overlay
+ExecStartPre=/usr/libexec/keel-k3s/swap-check warn
+ExecStart=/usr/bin/k3s server
+
+[Install]
+WantedBy=multi-user.target

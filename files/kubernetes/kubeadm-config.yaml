@@ -1,0 +1,19 @@
+# Install: /usr/share/keel-kubernetes/kubeadm-config.yaml
+# Starting point for `kubeadm init --config`. Copy it, then edit.
+# Keel specifics: the CRI socket is Keel's own containerd (not Docker's), the
+# cgroup driver is systemd, and swap must be off.
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: InitConfiguration
+nodeRegistration:
+  criSocket: unix:///run/keel-containerd/containerd.sock
+---
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+# Pick a pod CIDR that matches the CNI you install. 10.244.0.0/16 is flannel's default.
+networking:
+  podSubnet: 10.244.0.0/16
+---
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+cgroupDriver: systemd
+failSwapOn: true

@@ -1,0 +1,27 @@
+# Install: /usr/lib/systemd/system/keel-containerd.service
+# containerd for the kubelet. Deliberately separate from the Docker sysext's
+# containerd.service: own binaries, own socket, own state directory, so the two
+# can be installed together. Modeled on Dakota files/docker/containerd.service.
+[Unit]
+Description=containerd container runtime for Kubernetes (Keel)
+Documentation=https://containerd.io
+After=network.target local-fs.target
+
+[Service]
+# The shim finds runc through PATH, so the private bin directory comes first.
+Environment=PATH=/usr/libexec/keel-kubernetes/containerd/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+ExecStartPre=-/sbin/modprobe overlay
+ExecStart=/usr/libexec/keel-kubernetes/containerd/bin/containerd --config /usr/lib/keel-kubernetes/containerd.toml
+Type=notify
+Delegate=yes
+KillMode=process
+Restart=always
+RestartSec=5
+LimitNPROC=infinity
+LimitCORE=infinity
+LimitNOFILE=infinity
+TasksMax=infinity
+OOMScoreAdjust=-999
+
+[Install]
+WantedBy=multi-user.target

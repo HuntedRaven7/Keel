@@ -1,0 +1,4 @@
+# Install: /usr/lib/systemd/system-preset/80-keel-kubernetes.preset
+# Merging the extension must not start anything. `ujust kubernetes kubeadm` enables kubelet.
+disable kubelet.service
+disable keel-containerd.service

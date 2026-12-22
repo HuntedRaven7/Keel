@@ -1,0 +1,20 @@
+# Install: /usr/lib/systemd/system/kubelet.service
+# Adapted from kubernetes/release (krel kubelet.service template). The binary is
+# /usr/bin/kubelet. Arguments come from the drop-in 10-kubeadm.conf.
+# Until `kubeadm init` or `kubeadm join` writes /var/lib/kubelet/config.yaml the
+# kubelet exits and restarts every 10 seconds. That matches the upstream packages.
+[Unit]
+Description=kubelet: The Kubernetes Node Agent
+Documentation=https://kubernetes.io/docs/
+Wants=network-online.target keel-containerd.service
+After=network-online.target keel-containerd.service
+
+[Service]
+ExecStartPre=/usr/libexec/keel-kubernetes/swap-check fail
+ExecStart=/usr/bin/kubelet
+Restart=always
+StartLimitInterval=0
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

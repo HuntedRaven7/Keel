@@ -1,0 +1,7 @@
+# Install: /usr/lib/tmpfiles.d/keel-kubernetes.conf
+d /var/lib/kubelet 0700 root root -
+d /var/lib/keel-containerd 0711 root root -
+d /etc/kubernetes 0755 root root -
+d /etc/kubernetes/manifests 0755 root root -
+d /etc/cni/net.d 0755 root root -
+C /etc/crictl.yaml - - - - /usr/share/factory/etc/crictl.yaml
