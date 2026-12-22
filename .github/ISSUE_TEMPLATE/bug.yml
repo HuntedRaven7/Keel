@@ -1,0 +1,30 @@
+name: Bug report
+description: Something in Keel does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Include what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: image
+    attributes:
+      label: Image and version
+      description: Output of `bootc status`, or the image tag or digest.
+      placeholder: ghcr.io/huntedraven7/keel:testing
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      render: shell
