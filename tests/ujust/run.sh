@@ -140,7 +140,7 @@ expect_nolog() { grep -qF -- "$1" "${STUB_LOG}" && bad "$2" "log has '$1'" || ok
 # --- sudo message ------------------------------------------------------------
 for r in docker docker-remove "kubernetes k3s" tailscale netbird-remove "open-port 22" "close-port 22" brew update sysext-update; do
     new_env sudo
-    serve_sysext docker
+    serve_sysext keel-docker
     # shellcheck disable=SC2086
     run sudo KEEL_EUID=1000 -- ${r}
     if [[ "${RC}" -ne 0 && "${OUT}" == *"${SUDO_MSG}"* ]]; then ok "sudo message: ${r}"; else bad "sudo message: ${r}" "rc=${RC} out=${OUT}"; fi
@@ -207,47 +207,47 @@ fi
 
 # --- docker ------------------------------------------------------------------
 new_env docker
-serve_sysext docker
+serve_sysext keel-docker
 run docker -- docker
 expect_rc 0 "docker install"
-[[ -f "${ROOT}/var/lib/extensions/docker.raw" ]] && ok "docker.raw installed" || bad "docker.raw installed"
+[[ -f "${ROOT}/var/lib/extensions/keel-docker.raw" ]] && ok "keel-docker.raw installed" || bad "keel-docker.raw installed"
 expect_log "systemd-sysext refresh" "sysext refresh called"
 expect_log "systemctl enable --now docker.socket containerd.service" "units enabled"
 expect_log "usermod -aG docker quinn" "user added to docker group"
-expect_log "releases/download/sysext-${LEVEL}/docker-${LEVEL}-${ARCH}.raw" "download URL uses repo and scheme"
+expect_log "releases/download/sysext-${LEVEL}/keel-docker-${LEVEL}-${ARCH}.raw" "download URL uses repo and scheme"
 : >"${STUB_LOG}"
 run docker -- docker
 expect_rc 0 "docker re-run"
-expect_nolog "docker-${LEVEL}-${ARCH}.raw " "re-run skips download of image"
+expect_nolog "keel-docker-${LEVEL}-${ARCH}.raw " "re-run skips download of image"
 run docker -- docker-remove
 : >"${STUB_LOG}"
-serve_sysext docker
+serve_sysext keel-docker
 run docker STUB_GROUPS="quinn docker" -- docker
 expect_nolog "usermod" "no usermod when already in group"
 mkdir -p "${ROOT}/var/lib/docker"
 run docker -- docker-remove
 expect_rc 0 "docker-remove"
-[[ ! -e "${ROOT}/var/lib/extensions/docker.raw" && -d "${ROOT}/var/lib/docker" ]] && ok "raw removed, /var/lib/docker kept" || bad "raw removed, /var/lib/docker kept"
+[[ ! -e "${ROOT}/var/lib/extensions/keel-docker.raw" && -d "${ROOT}/var/lib/docker" ]] && ok "raw removed, /var/lib/docker kept" || bad "raw removed, /var/lib/docker kept"
 run docker -- docker-remove
 expect_rc 0 "docker-remove re-run"
 
 # --- checksum / level --------------------------------------------------------
 new_env bad
-serve_sysext docker
-echo tampered >"${SERVE}/docker-${LEVEL}-${ARCH}.raw"
+serve_sysext keel-docker
+echo tampered >"${SERVE}/keel-docker-${LEVEL}-${ARCH}.raw"
 run bad -- docker
-[[ "${RC}" -ne 0 && "${OUT}" == *"sha256 mismatch"* && ! -e "${ROOT}/var/lib/extensions/docker.raw" ]] && ok "sha256 mismatch refused" || bad "sha256 mismatch refused" "${OUT}"
+[[ "${RC}" -ne 0 && "${OUT}" == *"sha256 mismatch"* && ! -e "${ROOT}/var/lib/extensions/keel-docker.raw" ]] && ok "sha256 mismatch refused" || bad "sha256 mismatch refused" "${OUT}"
 new_env lvl
-serve_sysext docker
+serve_sysext keel-docker
 printf 'ID=_any\nSYSEXT_LEVEL=25.01\n' >"${STUB_EXT_RELEASE}"
 run lvl -- docker
-[[ "${RC}" -ne 0 && "${OUT}" == *"does not match host"* && ! -e "${ROOT}/var/lib/extensions/docker.raw" ]] && ok "SYSEXT_LEVEL mismatch refused" || bad "SYSEXT_LEVEL mismatch refused" "${OUT}"
+[[ "${RC}" -ne 0 && "${OUT}" == *"does not match host"* && ! -e "${ROOT}/var/lib/extensions/keel-docker.raw" ]] && ok "SYSEXT_LEVEL mismatch refused" || bad "SYSEXT_LEVEL mismatch refused" "${OUT}"
 expect_nolog "systemd-sysext refresh" "no refresh after level mismatch"
 printf 'ID=_any\n' >"${STUB_EXT_RELEASE}"
 run lvl -- docker
 [[ "${RC}" -ne 0 ]] && ok "missing SYSEXT_LEVEL refused" || bad "missing SYSEXT_LEVEL refused"
 new_env nolvl
-serve_sysext docker
+serve_sysext keel-docker
 printf 'ID=keel\n' >"${ROOT}/etc/os-release"
 run nolvl -- docker
 [[ "${RC}" -ne 0 && "${OUT}" == *"no SYSEXT_LEVEL"* ]] && ok "host without SYSEXT_LEVEL refused" || bad "host without SYSEXT_LEVEL refused" "${OUT}"
@@ -257,8 +257,8 @@ expect_rc 1 "missing release asset fails"
 
 # --- kubernetes --------------------------------------------------------------
 new_env k8s
-serve_sysext k3s
-serve_sysext kubeadm
+serve_sysext keel-k3s
+serve_sysext keel-kubeadm
 run k8s -- kubernetes nope
 expect_rc 1 "kubernetes rejects unknown flavor"
 run k8s -- kubernetes k3s
@@ -268,20 +268,24 @@ run k8s -- kubernetes kubeadm
 [[ "${RC}" -ne 0 && "${OUT}" == *"do not coexist"* ]] && ok "kubeadm refused while k3s installed" || bad "kubeadm refused while k3s installed" "${OUT}"
 run k8s -- kubernetes-remove k3s
 expect_rc 0 "k3s remove"
-serve_sysext docker
+serve_sysext keel-docker
 run k8s -- docker
 run k8s -- kubernetes kubeadm
 expect_rc 0 "kubeadm install"
 expect_out "DISCLAIMER" "docker coexistence disclaimer printed"
+expect_log "systemctl enable --now keel-containerd.service" "keel-containerd enabled and started"
 expect_log "systemctl enable kubelet.service" "kubelet enabled only"
+expect_nolog "enable --now kubelet" "kubelet not started"
+expect_nolog "enable --now keel-containerd.service kubelet" "kubelet not bundled with --now"
 run k8s -- kubernetes-remove
 expect_rc 0 "kubernetes-remove all"
-[[ ! -e "${ROOT}/var/lib/extensions/kubeadm.raw" ]] && ok "kubeadm removed" || bad "kubeadm removed"
+expect_log "systemctl disable --now keel-containerd.service" "kubernetes-remove stops and disables keel-containerd"
+[[ ! -e "${ROOT}/var/lib/extensions/keel-kubeadm.raw" ]] && ok "kubeadm removed" || bad "kubeadm removed"
 
 # --- tailscale / netbird -----------------------------------------------------
 new_env ts
-serve_sysext tailscale
-serve_sysext netbird
+serve_sysext keel-tailscale
+serve_sysext keel-netbird
 run ts -- tailscale
 expect_rc 0 "tailscale install"
 expect_log "tailscaled.service" "tailscaled enabled"
@@ -297,7 +301,13 @@ expect_rc 0 "netbird-remove re-run"
 # --- nvidia-mok --------------------------------------------------------------
 new_env mok
 run mok -- nvidia-mok
-[[ "${RC}" -ne 0 && "${OUT}" == *"placeholder"* ]] && ok "nvidia-mok refuses the placeholder key path" || bad "nvidia-mok refuses the placeholder key path" "${OUT}"
+[[ "${RC}" -eq 1 && "${OUT}" == *"This is not the NVIDIA image (keel-nvidia); nothing to enroll."* ]] && ok "nvidia-mok on a non-NVIDIA image" || bad "nvidia-mok on a non-NVIDIA image" "${OUT}"
+expect_nolog "mokutil --import" "no import without the key file"
+mkdir -p "${ROOT}/usr/share/keel/secure-boot"
+echo x >"${ROOT}/usr/share/keel/secure-boot/keel-nvidia-signing.der"
+run mok -- nvidia-mok
+expect_rc 0 "nvidia-mok uses the default key path"
+expect_log "mokutil --import ${ROOT}/usr/share/keel/secure-boot/keel-nvidia-signing.der" "default key path imported"
 run mok -- nvidia-mok /etc/pki/missing.der
 expect_rc 1 "nvidia-mok missing cert"
 mkdir -p "${ROOT}/etc/pki"
@@ -335,7 +345,7 @@ expect_nolog "git clone" "seed path does not clone"
 
 # --- update / status ---------------------------------------------------------
 new_env upd
-serve_sysext docker
+serve_sysext keel-docker
 run upd -- docker
 : >"${STUB_LOG}"
 run upd -- update
@@ -364,7 +374,7 @@ expect_nolog "uupd" "sysext-update does not run uupd"
 run upd KEEL_EUID=1000 -- sysext-status
 expect_rc 0 "sysext-status works without root"
 expect_out "host SYSEXT_LEVEL: ${LEVEL}" "status shows level"
-expect_out "docker:" "status lists docker"
+expect_out "keel-docker:" "status lists keel-docker"
 new_env upd2
 run upd2 -- sysext-update
 expect_rc 0 "sysext-update with nothing installed"

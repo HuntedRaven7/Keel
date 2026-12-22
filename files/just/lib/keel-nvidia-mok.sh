@@ -6,17 +6,17 @@ here="$(dirname -- "${BASH_SOURCE[0]}")"
 # shellcheck source=keel-common.sh
 . "${here}/keel-common.sh"
 
-# PLACEHOLDER key path. TODO(#7): the NVIDIA variant has not fixed one yet.
-# The recipe passes its own placeholder; this default only covers direct calls.
-cert="${1:-/PLACEHOLDER/keel-nvidia-signing-key.der}"
+cert="${1:-/usr/share/keel/secure-boot/keel-nvidia-signing.der}"
 [[ "${cert}" =~ ^/[A-Za-z0-9._/-]+\.der$ && "${cert}" != *..* ]] ||
     die "certificate must be an absolute path to a .der file"
 
 need_root
-[[ "${cert}" != /PLACEHOLDER/* ]] || die "no signing key path is set yet (placeholder, see issue #7); pass the .der path: ujust nvidia-mok /path/key.der"
 command -v mokutil >/dev/null || die "mokutil is not installed"
 real="$(root_path "${cert}")"
-[[ -r "${real}" ]] || die "certificate not found: ${cert}"
+if [[ ! -r "${real}" ]]; then
+    printf '%s\n' "This is not the NVIDIA image (keel-nvidia); nothing to enroll." >&2
+    exit 1
+fi
 
 sb="$(mokutil --sb-state 2>&1 || true)"
 if ! grep -qi 'SecureBoot enabled' <<<"${sb}"; then

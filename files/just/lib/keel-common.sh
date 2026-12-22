@@ -2,17 +2,17 @@
 # shellcheck shell=bash
 # Shared helpers for Keel ujust recipes. Source this file; do not execute it.
 
-# PROPOSED release layout (see docs/ujust.md). Change here only.
+# Release layout (see docs/ujust.md). Change here only.
 #   tag:    sysext-<SYSEXT_LEVEL>
-#   asset:  <name>-<SYSEXT_LEVEL>-<arch>.raw
-#   sha256: <asset>.sha256   ("<hex>  <asset>")
+#   asset:  <name>-<SYSEXT_LEVEL>-<arch>.raw   (name is keel-docker, keel-k3s, ...)
+#   sha256: <asset>.sha256 (i.e. <name>-<level>-<arch>.raw.sha256)   ("<hex>  <asset>")
 KEEL_SYSEXT_REPO="${KEEL_SYSEXT_REPO:-https://github.com/HuntedRaven7/Keel/releases}"
 
 # Test seam: every filesystem path is prefixed with KEEL_ROOT (empty on a real host).
 KEEL_ROOT="${KEEL_ROOT:-}"
 
 # Allow-list of sysext names this tooling manages.
-KEEL_SYSEXT_NAMES=(docker k3s kubeadm tailscale netbird)
+KEEL_SYSEXT_NAMES=(keel-docker keel-k3s keel-kubeadm keel-tailscale keel-netbird)
 
 # shellcheck disable=SC2016 # backticks are literal text
 KEEL_SUDO_MSG='This needs `sudo`! re-run with `sudo !!` or add `sudo` to the command manually.'
@@ -106,26 +106,27 @@ check_level() {
 
 sysext_units() {
     case "$1" in
-        docker) echo "docker.socket containerd.service" ;;
-        k3s) echo "k3s.service" ;;
-        kubeadm) echo "kubelet.service" ;;
-        tailscale) echo "tailscaled.service" ;;
-        netbird) echo "netbird.service" ;;
+        keel-docker) echo "docker.socket containerd.service" ;;
+        keel-k3s) echo "k3s.service" ;;
+        keel-kubeadm) echo "keel-containerd.service kubelet.service" ;;
+        keel-tailscale) echo "tailscaled.service" ;;
+        keel-netbird) echo "netbird.service" ;;
     esac
 }
 
-# Units that should only be enabled, not started (they crash-loop until configured).
-sysext_enable_only() { [[ "$1" == kubeadm ]]; }
+# Units that are enabled but not started. kubelet crash-loops until
+# 'kubeadm init' or 'kubeadm join' has run.
+sysext_enable_only() { [[ "$1" == keel-kubeadm && "$2" == kubelet.service ]]; }
 
 pre_install() {
     local name="$1" dir other
     dir="$(ext_dir)"
     case "${name}" in
-        k3s | kubeadm)
-            [[ "${name}" == k3s ]] && other=kubeadm || other=k3s
+        keel-k3s | keel-kubeadm)
+            [[ "${name}" == keel-k3s ]] && other=keel-kubeadm || other=keel-k3s
             [[ ! -e "${dir}/${other}.raw" ]] ||
                 die "${other} is installed; k3s and kubeadm do not coexist. Run the kubernetes-remove recipe for ${other} first."
-            if [[ -e "${dir}/docker.raw" ]]; then
+            if [[ -e "${dir}/keel-docker.raw" ]]; then
                 warn "DISCLAIMER: the Docker sysext is installed. ${name} coexistence with Docker (containerd sockets, nftables/iptables rules, cgroup driver) is UNTESTED."
             fi
             if [[ -n "$(swapon --noheadings --show 2>/dev/null || true)" ]]; then
@@ -133,7 +134,7 @@ pre_install() {
             fi
             ;;
         docker)
-            if [[ -e "${dir}/k3s.raw" || -e "${dir}/kubeadm.raw" ]]; then
+            if [[ -e "${dir}/keel-k3s.raw" || -e "${dir}/keel-kubeadm.raw" ]]; then
                 warn "DISCLAIMER: a Kubernetes sysext is installed. Coexistence with Docker is UNTESTED."
             fi
             ;;
@@ -204,14 +205,13 @@ install_sysext() {
 
     systemd-sysext refresh
     post_merge
-    # shellcheck disable=SC2046
-    set -- $(sysext_units "${name}")
-    if sysext_enable_only "${name}"; then
-        systemctl enable "$@"
-    else
-        systemctl enable --now "$@"
-    fi
-    if [[ "${name}" == docker ]]; then
+    local start=() idle=()
+    for u in $(sysext_units "${name}"); do
+        if sysext_enable_only "${name}" "${u}"; then idle+=("${u}"); else start+=("${u}"); fi
+    done
+    [[ ${#start[@]} -eq 0 ]] || systemctl enable --now "${start[@]}"
+    [[ ${#idle[@]} -eq 0 ]] || systemctl enable "${idle[@]}"
+    if [[ "${name}" == keel-docker ]]; then
         add_user_to_docker_group
     fi
     u="$(sysext_units "${name}")"
@@ -230,7 +230,7 @@ remove_sysext() {
     rm -f -- "${dir}/${name}.raw"
     systemd-sysext refresh
     info "${name} sysext removed"
-    if [[ "${name}" == docker ]]; then
+    if [[ "${name}" == keel-docker ]]; then
         info "/var/lib/docker was left in place."
     fi
 }

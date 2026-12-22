@@ -2,8 +2,7 @@
 
 alias upgrade := update
 
-# PLACEHOLDER: not a real key path. TODO(#7): set to the NVIDIA variant's signing key.
-nvidia_mok_key := "/PLACEHOLDER/keel-nvidia-signing-key.der"
+nvidia_mok_key := "/usr/share/keel/secure-boot/keel-nvidia-signing.der"
 
 # Enroll the NVIDIA module signing key for Secure Boot (optional cert path)
 [group('Keel')]

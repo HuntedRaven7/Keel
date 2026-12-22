@@ -10,7 +10,7 @@ flavor="${2:-}"
 case "${action}" in
     install)
         [[ "${flavor}" == k3s || "${flavor}" == kubeadm ]] || die "choose a flavor: k3s or kubeadm"
-        install_sysext "${flavor}"
+        install_sysext "keel-${flavor}"
         if [[ "${flavor}" == kubeadm ]]; then
             info "kubelet is enabled but idle until you run 'kubeadm init' or 'kubeadm join'."
         fi
@@ -18,11 +18,11 @@ case "${action}" in
     remove)
         flavor="${flavor:-all}"
         case "${flavor}" in
-            k3s | kubeadm) remove_sysext "${flavor}" ;;
+            k3s | kubeadm) remove_sysext "keel-${flavor}" ;;
             all)
                 need_root
-                remove_sysext k3s
-                remove_sysext kubeadm
+                remove_sysext keel-k3s
+                remove_sysext keel-kubeadm
                 ;;
             *) die "choose k3s, kubeadm or all" ;;
         esac

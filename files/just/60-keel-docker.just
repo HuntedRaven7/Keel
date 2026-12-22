@@ -6,7 +6,7 @@
 docker:
     #!/usr/bin/env bash
     set -euo pipefail
-    exec "{{ keel_lib }}/keel-sysext.sh" install docker
+    exec "{{ keel_lib }}/keel-sysext.sh" install keel-docker
 
 # Unmerge and remove the Docker sysext (keeps /var/lib/docker)
 [group('Keel')]
@@ -14,7 +14,7 @@ docker:
 docker-remove:
     #!/usr/bin/env bash
     set -euo pipefail
-    exec "{{ keel_lib }}/keel-sysext.sh" remove docker
+    exec "{{ keel_lib }}/keel-sysext.sh" remove keel-docker
 
 # Set up rootless Docker for your user
 [group('Keel')]

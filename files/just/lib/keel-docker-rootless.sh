@@ -5,7 +5,7 @@ here="$(dirname -- "${BASH_SOURCE[0]}")"
 # shellcheck source=keel-common.sh
 . "${here}/keel-common.sh"
 
-[[ -e "$(ext_dir)/docker.raw" ]] || die "the Docker sysext is not installed; run the docker recipe first"
+[[ -e "$(ext_dir)/keel-docker.raw" ]] || die "the Docker sysext is not installed; run the docker recipe first"
 
 user="${SUDO_USER:-}"
 if [[ "${KEEL_EUID:-${EUID}}" -ne 0 ]]; then

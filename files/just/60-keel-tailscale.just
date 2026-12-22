@@ -6,7 +6,7 @@
 tailscale:
     #!/usr/bin/env bash
     set -euo pipefail
-    "{{ keel_lib }}/keel-sysext.sh" install tailscale
+    "{{ keel_lib }}/keel-sysext.sh" install keel-tailscale
     echo "Next: sudo tailscale up"
 
 # Remove the Tailscale sysext
@@ -15,4 +15,4 @@ tailscale:
 tailscale-remove:
     #!/usr/bin/env bash
     set -euo pipefail
-    exec "{{ keel_lib }}/keel-sysext.sh" remove tailscale
+    exec "{{ keel_lib }}/keel-sysext.sh" remove keel-tailscale

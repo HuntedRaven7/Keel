@@ -6,7 +6,7 @@
 netbird:
     #!/usr/bin/env bash
     set -euo pipefail
-    "{{ keel_lib }}/keel-sysext.sh" install netbird
+    "{{ keel_lib }}/keel-sysext.sh" install keel-netbird
     echo "Next: sudo netbird up"
 
 # Remove the NetBird sysext
@@ -15,4 +15,4 @@ netbird:
 netbird-remove:
     #!/usr/bin/env bash
     set -euo pipefail
-    exec "{{ keel_lib }}/keel-sysext.sh" remove netbird
+    exec "{{ keel_lib }}/keel-sysext.sh" remove keel-netbird
