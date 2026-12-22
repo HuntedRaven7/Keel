@@ -7,6 +7,7 @@ depends:
   # NetworkManager with nmcli. Wi-Fi works through wpa_supplicant, WWAN
   # through ModemManager (both are runtime dependencies of this element).
   # nmtui is NOT built: gnome-build-meta passes -Dnmtui=false (MISSING).
+  # ethtool, socat and conntrack-tools have no element either (MISSING, #38).
   - gnome-build-meta.bst:core-deps/NetworkManager.bst
   - freedesktop-sdk.bst:components/wpa-supplicant.bst
   - gnome-build-meta.bst:gnomeos-deps/wpa-supplicant-config.bst
@@ -16,6 +17,12 @@ depends:
   # systemd-resolved is part of systemd; this adds the resolved.conf and preset.
   - freedesktop-sdk.bst:vm/config/resolved.bst
   - freedesktop-sdk.bst:components/nftables.bst
+  # iptables, nft-backed: iptables, ip6tables, their -save/-restore and
+  # arptables/ebtables are links to xtables-nft-multi. The element also
+  # installs xtables-legacy-multi and the explicit *-legacy names (upstream
+  # builds both and has no switch); nothing selects them by default.
+  # Docker calls `iptables`.
+  - freedesktop-sdk.bst:components/iptables.bst
   # openssh client and server, with sshd.service and its sysusers entry.
   - freedesktop-sdk.bst:components/openssh-systemd.bst
 

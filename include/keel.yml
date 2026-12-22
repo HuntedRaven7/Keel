@@ -8,3 +8,15 @@ variables:
   keel-image-description: A headless homelab server image, as simple as Ubuntu
   keel-image-vendor: HuntedRaven7
   keel-image-url: https://github.com/HuntedRaven7/Keel
+
+  # The sysext match key (ADR 0005, issue #5), written to os-release as
+  # SYSEXT_LEVEL by elements/keel/os-release.bst. Systemd-sysext accepts an
+  # extension only when its extension-release SYSEXT_LEVEL equals this value.
+  # It follows the freedesktop-sdk branch that Dakota's junction tracks
+  # (`track: freedesktop-sdk-26.08*` in Dakota's elements/freedesktop-sdk.bst),
+  # so the stacks, initramfs and boot layer re-key together on a branch change.
+  # Dakota has no variable for it at the pinned commit (no
+  # include/sysext-variables.yml), so it is set here. `just check` fails when
+  # it no longer matches the tracked branch. Other files that need the level
+  # (include/sysext-variables.yml in the sysext PR) must reuse this variable.
+  sysext-level: '26.08'

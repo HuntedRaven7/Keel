@@ -10,8 +10,8 @@
 # VERSION_ID and IMAGE_VERSION stay "0" here; `just export` writes the build
 # date into them (see Containerfile).
 #
-# SYSEXT_LEVEL is intentionally absent: the sysext matching key is undecided
-# (docs/adr/0005 on PR #23, issue #5). Add it here when that is settled.
+# SYSEXT_LEVEL is the sysext match key (ADR 0005, issue #5). Its value is the
+# variable sysext-level in include/keel.yml. ID stays "keel".
 kind: manual
 
 build-depends:
@@ -43,6 +43,7 @@ environment:
   BUG_SUPPORT_URL: "%{keel-image-url}/issues"
   CODE_NAME: "Keel"
   ID: "keel"
+  SYSEXT_LEVEL: "%{sysext-level}"
 
 config:
   build-commands:
@@ -68,6 +69,7 @@ config:
       IMAGE_FLAVOR="${IMAGE_FLAVOR}"
       VERSION_ID="${VERSION_ID}"
       IMAGE_VERSION="${IMAGE_VERSION}"
+      SYSEXT_LEVEL="${SYSEXT_LEVEL}"
       EOF
       mkdir -p %{install-root}%{sysconfdir}/
       ln -sf ../usr/lib/os-release %{install-root}%{sysconfdir}/os-release
