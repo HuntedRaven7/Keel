@@ -144,8 +144,8 @@ Installed to `/usr/bin` and `/usr/libexec/docker/cli-plugins/`. Units in
 - `keel-docker-setup.service`: a oneshot that docker.socket, docker.service and
   containerd.service require. It runs `systemd-sysusers` (group `docker`),
   `systemd-tmpfiles` (`/var/lib/docker`), `systemd-modules-load` (`overlay`,
-  `br_netfilter`) and `systemd-sysctl` (`net.ipv4.ip_forward = 1`) from the
-  extension's own files. `systemd-sysusers`, `modules-load` and `sysctl` are not
+  `br_netfilter`) from the extension's own files. `systemd-sysusers` and
+  `modules-load` are not
   ordered after `systemd-sysext.service`, so without it a reboot with Docker
   already installed would start the socket before the group exists. Dakota solves
   the same problem with `dakota-developer-experience.service`.
@@ -155,8 +155,9 @@ Differences from Dakota's `files/docker/`: the setup unit; `docker.service`
 requires it; `/usr/bin/kill` instead of `/bin/kill`; the `modprobe overlay` line is
 dropped from `containerd.service` (the setup unit loads it); IPv6 forwarding
 (`net.ipv6.conf.all.forwarding`) is not enabled: it would turn off router
-advertisements on the host's interfaces. IPv4 forwarding is also set by the base
-image (`90-keel-sysctl.conf`, PR #24).
+advertisements on the host's interfaces. IPv4 forwarding is not set by this sysext
+either: the base image owns `net.ipv4.ip_forward` as the single source
+(`90-keel-sysctl.conf`, PR #24).
 
 **Coexistence with Podman.** Docker listens on `/run/docker.sock`, keeps data in
 `/var/lib/docker` and `/var/lib/containerd` and bridges on `docker0`. Podman uses

@@ -88,6 +88,5 @@ config:
         install -Dm644 docker-sysusers.conf "%{install-root}%{indep-libdir}/sysusers.d/docker.conf"
         install -Dm644 docker-tmpfiles.conf "%{install-root}%{indep-libdir}/tmpfiles.d/docker.conf"
         install -Dm644 docker-modules.conf "%{install-root}%{indep-libdir}/modules-load.d/docker.conf"
-        install -Dm644 60-docker.conf "%{install-root}%{indep-libdir}/sysctl.d/60-docker.conf"
       - |
         install -Dm644 NOTICE "%{install-root}%{datadir}/licenses/keel-docker/NOTICE"
