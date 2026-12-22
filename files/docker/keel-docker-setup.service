@@ -1,0 +1,18 @@
+# Applies what `systemd-sysext` does not: the docker group, /var/lib/docker,
+# kernel modules and sysctl. systemd-sysusers, systemd-modules-load and
+# systemd-sysctl are not ordered after systemd-sysext.service at boot, so the
+# files the extension ships would be missed on the first start after a merge
+# or on a reboot. Docker and containerd require this unit.
+# Pattern from Dakota's dakota-developer-experience.service (MIT).
+[Unit]
+Description=Prepare the system for the Keel Docker extension
+After=systemd-sysext.service systemd-modules-load.service local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/systemd-sysusers /usr/lib/sysusers.d/docker.conf
+ExecStart=/usr/bin/systemd-tmpfiles --create /usr/lib/tmpfiles.d/docker.conf
+# A missing module (for example built into the kernel) must not stop Docker.
+ExecStart=-/usr/lib/systemd/systemd-modules-load /usr/lib/modules-load.d/docker.conf
+ExecStart=-/usr/lib/systemd/systemd-sysctl /usr/lib/sysctl.d/60-docker.conf

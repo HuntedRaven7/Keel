@@ -1,0 +1,2 @@
+# Rootless Docker is enabled per user by `ujust docker-rootless`.
+disable docker.service

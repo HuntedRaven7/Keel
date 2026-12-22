@@ -20,3 +20,9 @@ variables:
   # it no longer matches the tracked branch. Other files that need the level
   # (include/sysext-variables.yml in the sysext PR) must reuse this variable.
   sysext-level: '26.08'
+
+# Source aliases that Dakota's include/aliases.yml (at the pinned commit) does
+# not define. Used by elements/sysext/keel-docker.bst. Dakota's PR #2206 adds
+# the same alias; the value is identical, so a later bump of the pin is safe.
+aliases:
+  docker_static: https://download.docker.com/linux/static/stable/
