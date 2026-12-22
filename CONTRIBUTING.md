@@ -13,10 +13,8 @@ PRs are squash-merged, so the PR title becomes the commit message. CI checks tha
 ## Branches
 
 - `testing` is the development branch. Open PRs against it.
-- `stable` receives changes only by a PR that promotes `testing` to `stable`.
+- `stable` is promoted from `testing` by a PR. CI then rebuilds or copies the result to `stable`. Do not open PRs directly against `stable`.
 - Work on a topic branch such as `feat/short-name` or `fix/short-name`.
-
-Until the default branch is renamed (see [#2](https://github.com/HuntedRaven7/Keel/issues/2)), PRs target `main`.
 
 ## Pull requests
 
