@@ -1,0 +1,52 @@
+# Copy of files/network/keel.nft from PR #24 (feat/system-config @ 22101b7). Test fixture only.
+# Install: /usr/lib/keel/nftables.nft
+# Default-drop inbound firewall for a homelab server.
+#
+# Extra ports: drop a *.nft file in /etc/nftables.d/ (a later `ujust open-port`
+# will write these). Examples:
+#   add element inet keel extra_tcp_ports { 8080 }
+#   add element inet keel extra_udp_ports { 51820 }
+#
+# Forward and output stay open so podman/Kubernetes networking keeps working;
+# those stacks add their own tables.
+table inet keel
+delete table inet keel
+
+table inet keel {
+	set extra_tcp_ports {
+		type inet_service
+		flags interval
+	}
+
+	set extra_udp_ports {
+		type inet_service
+		flags interval
+	}
+
+	chain input {
+		type filter hook input priority filter; policy drop;
+
+		iif "lo" accept
+		ct state established,related accept
+		ct state invalid drop
+
+		meta l4proto { icmp, ipv6-icmp } accept
+
+		tcp dport 22 accept comment "ssh"
+		udp dport 5353 accept comment "mdns"
+		udp dport 546 ip6 saddr fe80::/10 accept comment "dhcpv6 client"
+
+		tcp dport @extra_tcp_ports accept
+		udp dport @extra_udp_ports accept
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+	}
+
+	chain output {
+		type filter hook output priority filter; policy accept;
+	}
+}
+
+include "/etc/nftables.d/*.nft"
