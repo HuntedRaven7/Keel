@@ -5,6 +5,11 @@ here="$(dirname -- "${BASH_SOURCE[0]}")"
 # shellcheck source=keel-common.sh
 . "${here}/keel-common.sh"
 
+# Pinned Homebrew/brew release tag. Bump this line (Renovate or by hand) to update.
+# Looked up 2026-12-22 with: gh api repos/Homebrew/brew/releases/latest --jq .tag_name
+# renovate: datasource=github-releases depName=Homebrew/brew
+KEEL_BREW_TAG="7.0.22"
+
 prefix="$(root_path /home/linuxbrew/.linuxbrew)"
 seed="$(root_path /usr/share/bluefin/homebrew-seed)"
 BREW_GIT_URL="${KEEL_BREW_GIT_URL:-https://github.com/Homebrew/brew}"
@@ -25,10 +30,10 @@ if [[ -d "${seed}/Homebrew" ]]; then
     info "using the Homebrew seed shipped in the image"
     cp -a "${seed}/." "${prefix}/"
 else
-    info "cloning Homebrew from ${BREW_GIT_URL}"
+    info "cloning Homebrew ${KEEL_BREW_TAG} from ${BREW_GIT_URL}"
     # A previous interrupted run may leave a partial clone behind.
     rm -rf -- "${prefix}/Homebrew"
-    git clone --quiet "${BREW_GIT_URL}" "${prefix}/Homebrew"
+    git clone --quiet --depth 1 --branch "${KEEL_BREW_TAG}" "${BREW_GIT_URL}" "${prefix}/Homebrew"
     install -d "${prefix}/bin"
     ln -sfn ../Homebrew/bin/brew "${prefix}/bin/brew"
 fi
