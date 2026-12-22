@@ -1,6 +1,89 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "timezone": "UTC",
+  "schedule": ["before 6am on sunday"],
+  "prHourlyLimit": 2,
+  "prConcurrentLimit": 5,
+  "github-actions": {
+    "enabled": true
+  },
+  "customManagers": [
+    {
+      "description": "Homebrew/brew tag in keel-brew.sh, preceded by a '# renovate:' comment",
+      "customType": "regex",
+      "managerFilePatterns": ["/^files/just/lib/keel-brew\\.sh$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s+KEEL_BREW_TAG=\"(?<currentValue>[^\"]+)\""
+      ]
+    },
+    {
+      "description": "bst-ci commit: Justfile bst_ci_commit",
+      "customType": "regex",
+      "managerFilePatterns": ["/^Justfile$/"],
+      "matchStrings": ["^bst_ci_commit := \"(?<currentDigest>[0-9a-f]{40})\""],
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "tuna-os/bst-ci",
+      "packageNameTemplate": "https://github.com/tuna-os/bst-ci",
+      "currentValueTemplate": "main"
+    },
+    {
+      "description": "bst-ci commit: BST_CI_COMMIT env and the multirunner-build.yml 'uses:' pin in build.yml",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/build\\.yml$/"],
+      "matchStrings": [
+        "^\\s*BST_CI_COMMIT:\\s*(?<currentDigest>[0-9a-f]{40})",
+        "uses:\\s*tuna-os/bst-ci/\\.github/workflows/multirunner-build\\.yml@(?<currentDigest>[0-9a-f]{40})"
+      ],
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "tuna-os/bst-ci",
+      "packageNameTemplate": "https://github.com/tuna-os/bst-ci",
+      "currentValueTemplate": "main"
+    },
+    {
+      "description": "Dakota junction: commit in the tarball url of elements/dakota.bst. 'ref' (sha256 of the tarball) is NOT updated; run 'just update-dakota'.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^elements/dakota\\.bst$/"],
+      "matchStrings": [
+        "url:\\s*https://github\\.com/projectbluefin/dakota/archive/(?<currentDigest>[0-9a-f]{40})\\.tar\\.gz"
+      ],
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "projectbluefin/dakota",
+      "packageNameTemplate": "https://github.com/projectbluefin/dakota",
+      "currentValueTemplate": "testing"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Group GitHub Actions updates, one weekly PR",
+      "matchManagers": ["github-actions"],
+      "groupName": "github-actions",
+      "schedule": ["before 6am on sunday"]
+    },
+    {
+      "description": "tuna-os/bst-ci is handled by the regex managers so that the three copies move together",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["tuna-os/bst-ci"],
+      "enabled": false
+    },
+    {
+      "description": "One PR for all three bst-ci pins (scripts/ci/check-pins.sh fails on a partial bump)",
+      "matchPackageNames": ["tuna-os/bst-ci"],
+      "matchManagers": ["custom.regex"],
+      "groupName": "bst-ci",
+      "groupSlug": "bst-ci",
+      "automerge": false
+    },
+    {
+      "description": "Dakota bump needs 'just update-dakota' to refresh ref (hosted app cannot run postUpgradeTasks)",
+      "matchPackageNames": ["projectbluefin/dakota"],
+      "matchManagers": ["custom.regex"],
+      "automerge": false,
+      "addLabels": ["needs-update-dakota"],
+      "prBodyNotes": ["**Do not merge as is.** Only the commit in `url` changed. Run `just update-dakota` on this branch to refresh `ref` (sha256 of the tarball). It also picks the newest green Dakota commit, which can differ from the one proposed here."]
+    }
   ]
 }
