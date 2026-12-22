@@ -2,10 +2,13 @@
 
 alias upgrade := update
 
+# PLACEHOLDER: not a real key path. TODO(#7): set to the NVIDIA variant's signing key.
+nvidia_mok_key := "/PLACEHOLDER/keel-nvidia-signing-key.der"
+
 # Enroll the NVIDIA module signing key for Secure Boot (optional cert path)
 [group('Keel')]
 [no-exit-message]
-nvidia-mok $cert="/etc/pki/akmods/certs/akmods-ublue.der":
+nvidia-mok $cert=nvidia_mok_key:
     #!/usr/bin/env bash
     set -euo pipefail
     exec "{{ keel_lib }}/keel-nvidia-mok.sh" "${cert}"
@@ -18,7 +21,7 @@ brew:
     set -euo pipefail
     exec "{{ keel_lib }}/keel-brew.sh"
 
-# Update the OS with uupd, then refresh installed sysexts
+# Update the OS with uupd, then refresh installed sysexts unless a reboot is pending
 [group('Keel')]
 [no-exit-message]
 update:
@@ -33,3 +36,11 @@ sysext-status:
     #!/usr/bin/env bash
     set -euo pipefail
     exec "{{ keel_lib }}/keel-sysext-status.sh"
+
+# Refresh installed Keel sysexts for the booted SYSEXT_LEVEL
+[group('Keel')]
+[no-exit-message]
+sysext-update:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec "{{ keel_lib }}/keel-sysext-update.sh"
