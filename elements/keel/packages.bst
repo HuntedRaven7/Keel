@@ -7,7 +7,6 @@ depends:
   # NetworkManager with nmcli. Wi-Fi works through wpa_supplicant, WWAN
   # through ModemManager (both are runtime dependencies of this element).
   # nmtui is NOT built: gnome-build-meta passes -Dnmtui=false (MISSING).
-  # ethtool, socat and conntrack-tools have no element either (MISSING, #38).
   - gnome-build-meta.bst:core-deps/NetworkManager.bst
   - freedesktop-sdk.bst:components/wpa-supplicant.bst
   - gnome-build-meta.bst:gnomeos-deps/wpa-supplicant-config.bst
@@ -23,6 +22,11 @@ depends:
   # builds both and has no switch); nothing selects them by default.
   # Docker calls `iptables`.
   - freedesktop-sdk.bst:components/iptables.bst
+  # Needed by kubeadm preflight, the CNI portmap/firewall plugins and
+  # kube-proxy (#38). Keel's own elements; no cached element exists.
+  - keel/ethtool.bst
+  - keel/socat.bst
+  - keel/conntrack-tools.bst
   # openssh client and server, with sshd.service and its sysusers entry.
   - freedesktop-sdk.bst:components/openssh-systemd.bst
 

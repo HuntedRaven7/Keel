@@ -20,3 +20,11 @@ variables:
   # it no longer matches the tracked branch. Other files that need the level
   # (include/sysext-variables.yml in the sysext PR) must reuse this variable.
   sysext-level: '26.08'
+
+# Source aliases that neither Dakota's include/aliases.yml nor
+# freedesktop-sdk defines. Dakota's netfilter_pub and kernel_pub already cover
+# the netfilter.org and kernel.org tarballs that keel/*.bst use. The site's
+# https certificate is self-signed, so the alias is http; every source that
+# uses it carries a sha256 `ref`, which is the integrity check.
+aliases:
+  dest_unreach: http://www.dest-unreach.org/socat/download/
