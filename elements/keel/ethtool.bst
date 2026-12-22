@@ -1,6 +1,7 @@
 # ethtool 7.2: NIC settings and statistics (issue #38). The netlink
-# interface is on by default and uses libmnl. Bash completion installs only
-# when pkg-config finds bash-completion, which this element does not depend on.
+# interface is on by default and uses libmnl. Bash completion installs to the
+# default /usr/share/bash-completion/completions when pkg-config cannot locate
+# bash-completion, which this element does not depend on.
 kind: autotools
 
 sources:

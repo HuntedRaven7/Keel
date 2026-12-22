@@ -82,7 +82,9 @@ are added by `just export` as `--label` flags when `OCI_IMAGE_CREATED` and
 | `just clean` | remove build outputs | |
 
 Environment knobs: `BUILD_IMAGE_NAME`, `BUILD_IMAGE_TAG`, `BST_TARGET`, `BST2_IMAGE`,
-`BST_FLAGS`, `OCI_IMAGE_CREATED`, `OCI_IMAGE_REVISION`, `OCI_IMAGE_VERSION`.
+`BST_FLAGS`, `EXPORT_DROP_BST_CACHE` (`1` removes `${HOME}/.cache/buildstream` in
+`just export` before the squash, for CI runners short on disk), `OCI_IMAGE_CREATED`,
+`OCI_IMAGE_REVISION`, `OCI_IMAGE_VERSION`.
 CI should use `BST_FLAGS="--no-interactive --config /src/buildstream-ci.conf"`.
 
 ## Why Keel does not trim Dakota's own image stack
@@ -96,7 +98,7 @@ Dakota, gnome-build-meta and freedesktop-sdk. Every listed element keeps Dakota'
 This is the approach of `examples/desktops/explicit-base` in tuna-os/bst-image-template.
 
 Result, at the current pin, from `bst show` and `bst artifact show --deps all oci/keel.bst`:
-574 elements in the whole graph (build dependencies included) and 307 in the runtime closure
+579 elements in the whole graph (build dependencies included) and 307 in the runtime closure
 of `keel/deps.bst` (`bst show --deps run`). The elements that no public cache has are Keel's own
 stacks and overlays, and Dakota's boot layer and initramfs (the Keel os-release changes their
 cache key; they assemble but nothing in them compiles). "What was and was not validated" has
@@ -278,9 +280,10 @@ freedesktop-sdk dependencies of the new elements.
 | `keel/ethtool.bst` | 7.2 | kernel.org, `sha256sums.asc` |
 
 Each element installs its license text under `/usr/share/licenses/keel/<name>/`. `libtirpc`
-(for conntrack-tools' RPC header) is not in a public cache at the pin, so it compiles too.
-Nothing here has been built or run: the image build, `conntrack -L`, `socat -V`,
-`ethtool --version` and kubeadm preflight are left to CI.
+(for conntrack-tools' RPC header) is `available` in the public cache at the pin; of the new
+elements, only the five `keel/*` elements are uncached. Nothing here has been built or run:
+the image build, `conntrack -L`, `socat -V`, `ethtool --version` and kubeadm preflight are
+left to CI.
 
 ## Overlay install paths
 
@@ -349,9 +352,11 @@ element depends on the tools the script runs: `useradd` and `chpasswd` (shadow),
 because the unit runs `Before=sshd.service`.
 
 `installer/build.sh --with-firstboot` layers the same two files over the image. It should stop
-doing that once this PR merges (this PR does not edit `installer/`). The preset takes effect
-at the first boot of a new machine id, which is when the first user is created; units added
-to the preset by a later update are not enabled retroactively.
+doing that once this PR merges (this PR does not edit `installer/`). Presets are applied during
+the image build by `prepare-image.sh` (`systemctl --root ... preset-all`), so
+`/etc/systemd/system/multi-user.target.wants/keel-first-user.service` already exists in the
+image. On first boot the unit runs only because `ConditionPathExists=/var/lib/keel/first-user/name`
+matches the installer hand-off; without that file the enabled unit is skipped.
 
 ## SYSEXT_LEVEL
 
@@ -416,15 +421,15 @@ shipping the modules outside the image. That decision belongs in #8.
 Validated in a throwaway tree with the overlay directories checked out from PRs #24, #25 and #26:
 
 - `just check` (`bst show oci/keel.bst` in the pinned bst2 container): the whole graph
-  resolves, 574 elements, so every element name above exists at the pin. `check-sysext-level`
+  resolves, 579 elements, so every element name above exists at the pin. `check-sysext-level`
   passes, and fails when `sysext-level` is changed.
-- `just check-cache`: 16 elements are in no cache and not built locally (Dakota's initramfs and
-  boot layer, which the Keel os-release re-keys, and Keel's stacks and `keel/just.bst`). The
-  other 558 are in a public cache or were built locally. Six of those are Keel overlay elements
-  that were built locally for this check (`keel/firstboot`, `userland`, `network`,
-  `hardware`, `os-release`, `capabilities`), so a clean machine builds about 22 elements. The
-  counts of earlier revisions are not comparable: this machine's cache already held
-  `smartmontools` and `vm/config/resolved.bst`.
+- `just check-cache`: 21 elements are in no cache and not built locally (Dakota's initramfs and
+  boot layer, which the Keel os-release re-keys, Keel's stacks and `keel/just.bst`, and the five
+  new `keel/*` elements from this PR). The other 558 are in a public cache or were built locally.
+  Six of those are Keel overlay elements that were built locally for this check (`keel/firstboot`,
+  `userland`, `network`, `hardware`, `os-release`, `capabilities`), so a clean machine builds
+  about 27 elements. The counts of earlier revisions are not comparable: this machine's cache
+  already held `smartmontools` and `vm/config/resolved.bst`.
 - `bst build` of those six elements: they succeed, and the checked-out artifacts hold the
   paths in this page (factory files, tmpfiles files, the first-boot preset, `SYSEXT_LEVEL="26.08"`
   and `ID="keel"` in os-release).

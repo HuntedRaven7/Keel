@@ -3,8 +3,8 @@
 # for `kubectl port-forward` with some runtimes (issue #38).
 #
 # readline and libwrap are off (interactive history and tcpd are not needed
-# on a server). OpenSSL stays on for the OPENSSL address type. FIPS support
-# is off.
+# on a server). OpenSSL stays on for the OPENSSL address type. FIPS is off
+# by default.
 kind: autotools
 
 sources:
@@ -29,7 +29,6 @@ variables:
   conf-local: >-
     --disable-readline
     --disable-libwrap
-    --disable-fips
 
 config:
   install-commands:

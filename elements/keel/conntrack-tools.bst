@@ -2,11 +2,11 @@
 # kubeadm preflight checks for `conntrack`, and kube-proxy uses it to flush
 # stale UDP entries (issue #38). sbindir is /usr/bin in freedesktop-sdk.
 #
-# Options: the cthelper and cttimeout helpers, and the systemd notify
-# support, are off. Together they would pull in libnetfilter_cthelper,
-# libnetfilter_cttimeout, libnetfilter_queue and libsystemd, none of which
-# `conntrack` needs. Neither conntrackd's units nor its config are installed
-# or enabled.
+# Options: the cthelper and cttimeout helpers are off. Together they would
+# pull in libnetfilter_cthelper, libnetfilter_cttimeout and libnetfilter_queue,
+# none of which `conntrack` needs. Systemd notify support is off by default
+# (no libsystemd in the build dependencies). Neither conntrackd's units nor
+# its config are installed or enabled.
 kind: autotools
 
 sources:
@@ -30,7 +30,6 @@ variables:
   conf-local: >-
     --disable-cthelper
     --disable-cttimeout
-    --disable-systemd
 
 config:
   install-commands:
