@@ -1,0 +1,11 @@
+# BuildStream
+.bst/
+logs/
+# Build outputs of `just export` / `just chunkify`
+.build-out/
+.build-ownership/
+.build-ownership-source/
+.cache/
+# Fetched from Dakota at the junction's commit by `just dakota-tools`
+scripts/ownership_metadata.py
+files/fakecap/

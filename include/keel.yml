@@ -1,0 +1,10 @@
+# Project-wide Keel settings, included from project.conf.
+variables:
+  # Image identity. Used by elements/keel/os-release.bst and
+  # elements/oci/image-base.bst.
+  keel-image-owner: huntedraven7
+  keel-image-repo: keel
+  keel-image-title: Keel
+  keel-image-description: A headless homelab server image, as simple as Ubuntu
+  keel-image-vendor: HuntedRaven7
+  keel-image-url: https://github.com/HuntedRaven7/Keel
