@@ -1,0 +1,278 @@
+# Build the Keel image on your own machine. CI calls the same recipes
+# (#4). `just` lists them. See docs/base-image.md.
+#
+# Recipes adapted from tuna-os/bst-image-template (MIT).
+# List the recipes
+[group('info')]
+default:
+    @just --list
+
+# ── Configuration ─────────────────────────────────────────────────────
+export image_name := env("BUILD_IMAGE_NAME", "keel")
+export image_tag := env("BUILD_IMAGE_TAG", "latest")
+bst_target := env("BST_TARGET", "oci/keel.bst")
+
+# The BuildStream container. CI must use the same digest (#4).
+export bst2_image := env("BST2_IMAGE", "registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2@sha256:ca6001c4fb10ddab1a6d48d50f781e09bcf9525321338ab2935962dd4f5196cc")
+
+# tuna-os/bst-ci, for chunkify.sh. Keep it equal to the multirunner-build.yml
+# pin in the CI workflow (#4). Renovate or `git ls-remote` can move it.
+bst_ci_commit := "259a0db34ce2eb83c7dc692ed27a0d0a5cdc3665"
+
+# OCI labels that CI sets
+export OCI_IMAGE_CREATED := env("OCI_IMAGE_CREATED", "")
+export OCI_IMAGE_REVISION := env("OCI_IMAGE_REVISION", "")
+export OCI_IMAGE_VERSION := env("OCI_IMAGE_VERSION", "")
+
+# ── BuildStream ───────────────────────────────────────────────────────
+# Examples:
+#   just bst show oci/keel.bst
+#   just bst build keel/hardware.bst
+#   BST_FLAGS="--no-interactive --config /src/buildstream-ci.conf" just bst build oci/keel.bst
+# Run any bst command in the bst2 container (needs podman)
+[group('dev')]
+bst *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p "${HOME}/.cache/buildstream"
+    FLAGS="${BST_FLAGS:---no-interactive}"
+    # shellcheck disable=SC2086
+    podman run --rm --privileged --device /dev/fuse --network=host \
+        -v "{{ justfile_directory() }}:/src:rw" \
+        -v "${HOME}/.cache/buildstream:/root/.cache/buildstream:rw" \
+        -w /src "${bst2_image}" \
+        bash -c 'ulimit -n 1048576 || true; exec bst "$@"' bst $FLAGS {{ ARGS }}
+
+# ── Check ─────────────────────────────────────────────────────────────
+# Resolve the whole element graph without building anything. Fetches the
+# junction sources (Dakota, gnome-build-meta, freedesktop-sdk) on first run.
+# Fails on a missing element, a bad variable or a missing overlay directory
+# (files/hardware, files/network, files/userland, files/just, installer/).
+
+# Resolve the element graph without building (bst show)
+[group('test')]
+check:
+    just bst show {{ bst_target }}
+
+# The elements that no public cache has are the ones that you build;
+# everything else is a download. Queries the remote caches.
+
+# Show which elements of the image you would build
+[group('test')]
+check-cache target=bst_target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trap 'rm -f .bst-artifact-show.txt' EXIT
+    just bst artifact show --deps all "{{ target }}" 2>/dev/null \
+        | grep -v '^\[' > .bst-artifact-show.txt || true
+    echo "Elements by state:"
+    awk 'NF {print $1, ($1 == "not" ? $2 : "")}' .bst-artifact-show.txt | sort | uniq -c
+    echo
+    echo "To build:"
+    awk '$1 == "not" && $2 == "cached" {print "  " $3}' .bst-artifact-show.txt
+
+# ── Build ─────────────────────────────────────────────────────────────
+# Build the image and load it into podman as localhost/<image_name>:<image_tag>
+[group('build')]
+build: (bst "build" bst_target) export
+
+# Check the BuildStream OCI image out, run the Containerfile over it (os-release
+# date, labels, squash) and bind the ownership manifest to the image ID for
+# `just chunkify`. Needs sudo: bootc wants the image in root's podman store.
+
+# Load the built image into the rootful podman store
+[group('build')]
+export: dakota-tools
+    #!/usr/bin/env bash
+    set -euo pipefail
+    SUDO_CMD=""
+    if [ "$(id -u)" -ne 0 ]; then SUDO_CMD="sudo"; fi
+    FINAL_NAME="${image_name}"
+    FINAL_TAG="${image_tag}"
+
+    echo "==> Exporting {{ bst_target }} to ${FINAL_NAME}:${FINAL_TAG}..."
+    rm -rf .build-out .build-ownership-source
+    just bst artifact checkout {{ bst_target }} --directory /src/.build-out
+    SIDECAR=.build-out/.dakota/ownership-final.json
+    if [ ! -f "$SIDECAR" ] || [ -L "$SIDECAR" ]; then
+        echo "ERROR: {{ bst_target }} did not produce an ownership sidecar" >&2
+        exit 1
+    fi
+    mkdir -p .build-ownership-source
+    cp --no-dereference "$SIDECAR" .build-ownership-source/ownership-final.json
+    if [ "${EXPORT_DROP_BST_CACHE:-}" = "1" ]; then
+        # CI: the squash below does not fit on the runner beside the cache.
+        sudo rm -rf "${HOME}/.cache/buildstream"
+    fi
+
+    IMAGE_ID=$($SUDO_CMD podman pull -q oci:.build-out)
+    IMAGE_ID=${IMAGE_ID#sha256:}
+    [[ "$IMAGE_ID" =~ ^[0-9a-f]{64}$ ]] || { echo "ERROR: bad image ID: $IMAGE_ID" >&2; exit 1; }
+    mv .build-ownership-source/ownership-final.json ".build-ownership-source/${IMAGE_ID}.json"
+    rm -rf .build-out
+
+    DATE_TAG="$(date -u +%Y%m%d)"
+    LABEL_ARGS=()
+    if [ -n "${OCI_IMAGE_CREATED}" ]; then
+        LABEL_ARGS+=(--label "org.opencontainers.image.created=${OCI_IMAGE_CREATED}")
+    fi
+    if [ -n "${OCI_IMAGE_REVISION}" ]; then
+        LABEL_ARGS+=(--label "org.opencontainers.image.revision=${OCI_IMAGE_REVISION}")
+    fi
+
+    $SUDO_CMD podman build --pull=never --security-opt label=type:unconfined_t --squash-all \
+        -f Containerfile \
+        --build-arg "BASE=${IMAGE_ID}" \
+        --build-arg "IMAGE_VERSION=${OCI_IMAGE_VERSION:-$DATE_TAG}" \
+        "${LABEL_ARGS[@]}" \
+        --iidfile .build-ownership-source/final-image-id -t "${FINAL_NAME}:${FINAL_TAG}" .
+    $SUDO_CMD podman rmi "$IMAGE_ID" || true
+
+    FINAL_IMAGE_ID=$(cat .build-ownership-source/final-image-id)
+    FINAL_IMAGE_ID=${FINAL_IMAGE_ID#sha256:}
+    [[ "$FINAL_IMAGE_ID" =~ ^[0-9a-f]{64}$ ]] || { echo "ERROR: bad final image ID" >&2; exit 1; }
+    OWNERSHIP_DIR=".build-ownership/${FINAL_IMAGE_ID}"
+    rm -rf "$OWNERSHIP_DIR"
+    mkdir -p "$OWNERSHIP_DIR"
+    cp ".build-ownership-source/${IMAGE_ID}.json" "$OWNERSHIP_DIR/ownership-source.json"
+    MOUNT=$($SUDO_CMD podman image mount "$FINAL_IMAGE_ID")
+    cleanup() { $SUDO_CMD podman image umount "$FINAL_IMAGE_ID" >/dev/null 2>&1 || true; }
+    trap cleanup EXIT
+    ARCH=$($SUDO_CMD podman image inspect --format '{{ "{{" }}.Architecture{{ "}}" }}' "$FINAL_IMAGE_ID")
+    $SUDO_CMD python3 scripts/ownership_metadata.py rebind-exported \
+        --root "$MOUNT" --sidecar "$OWNERSHIP_DIR/ownership-source.json" \
+        --image-id "$FINAL_IMAGE_ID" --arch "$ARCH" --variant default \
+        --output "$OWNERSHIP_DIR/ownership-final.json" \
+        --manifest "$OWNERSHIP_DIR/fakecap-manifest.tsv"
+    if [ -n "$SUDO_CMD" ]; then
+        $SUDO_CMD chown --reference="$OWNERSHIP_DIR" \
+            "$OWNERSHIP_DIR/ownership-final.json" "$OWNERSHIP_DIR/fakecap-manifest.tsv"
+    fi
+    printf '%s\n' "$FINAL_IMAGE_ID" > "$OWNERSHIP_DIR/image-id"
+    cleanup
+    trap - EXIT
+    rm -rf .build-ownership-source
+    echo "==> Loaded ${FINAL_NAME}:${FINAL_TAG}"
+
+# Rechunk: split the exported image into one layer per component (chunkah),
+# so that an update downloads only the components that changed. Uses
+# tuna-os/bst-ci's chunkify.sh, pinned by bst_ci_commit.
+
+# Rechunk the exported image: one layer per component (chunkah)
+[group('build')]
+chunkify image_ref=("localhost/" + image_name + ":" + image_tag): dakota-tools
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="${HOME}/.cache/bst-ci/{{ bst_ci_commit }}"
+    if [ ! -x "$dir/scripts/chunkify.sh" ]; then
+        rm -rf "$dir"; git init -q "$dir"
+        git -C "$dir" fetch -q --depth 1 https://github.com/tuna-os/bst-ci "{{ bst_ci_commit }}"
+        git -C "$dir" checkout -q FETCH_HEAD
+    fi
+    "$dir/scripts/chunkify.sh" --project-dir "{{ justfile_directory() }}" "{{ image_ref }}"
+
+# scripts/ownership_metadata.py and files/fakecap/fakecap-restore.c are not
+# committed here (they are in .gitignore), so they always match the Dakota
+# that elements/dakota.bst pins.
+
+# Fetch Dakota's export tools at the junction's commit
+[group('dev')]
+dakota-tools:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    url=$(sed -n 's/^ *url: *//p' elements/dakota.bst | head -1)
+    sha=$(sed -n 's/^ *ref: *//p' elements/dakota.bst | head -1)
+    stamp=".cache/dakota-tools.${sha}"
+    if [ -f "$stamp" ] && [ -f scripts/ownership_metadata.py ] && [ -f files/fakecap/fakecap-restore.c ]; then
+        exit 0
+    fi
+    mkdir -p .cache
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    curl -fsSL "$url" -o "$tmp/dakota.tar.gz"
+    echo "${sha}  $tmp/dakota.tar.gz" | sha256sum -c --quiet
+    tar -xzf "$tmp/dakota.tar.gz" -C "$tmp" --strip-components=1 \
+        --wildcards '*/scripts/ownership_metadata.py' '*/files/fakecap/fakecap-restore.c'
+    mkdir -p scripts files/fakecap
+    cp "$tmp/scripts/ownership_metadata.py" scripts/
+    cp "$tmp/files/fakecap/fakecap-restore.c" files/fakecap/
+    rm -f .cache/dakota-tools.* files/fakecap/fakecap-restore
+    touch "$stamp"
+
+# Move the Dakota junction (elements/dakota.bst) to the newest commit of
+# Dakota's `testing` branch whose build.yml push run succeeded. That run filled
+# Dakota's cache, so its elements download and only Keel's own elements build.
+# Rewrites url and ref. Needs gh (authenticated), curl, sha256sum.
+# Afterwards read docs/base-image.md, "Bumping the pin".
+
+# Move the Dakota junction to Dakota's newest green commit
+[group('dev')]
+update-dakota:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    upstream=${DAKOTA_REPO:-projectbluefin/dakota}
+    branch=${DAKOTA_BRANCH:-testing}
+    sha=$(gh api \
+        "repos/${upstream}/actions/workflows/build.yml/runs?branch=${branch}&event=push&status=success&per_page=1" \
+        --jq '.workflow_runs[0].head_sha // empty')
+    if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "update-dakota: no successful build.yml push run on ${upstream}@${branch}" >&2
+        exit 1
+    fi
+    current=$(sed -n 's#^ *url: *https://github.com/[^/]*/[^/]*/archive/\([0-9a-f]\{40\}\)\.tar\.gz#\1#p' elements/dakota.bst)
+    if [ "$current" = "$sha" ]; then
+        echo "update-dakota: already at ${upstream}@${sha}"
+        exit 0
+    fi
+    url="https://github.com/${upstream}/archive/${sha}.tar.gz"
+    digest=$(curl -fsSL "$url" | sha256sum | cut -d' ' -f1)
+    sed -i -E \
+        -e "s#^( *url: *).*#\1${url}#" \
+        -e "s#^( *ref:).*#\1 ${digest}#" \
+        elements/dakota.bst
+    echo "update-dakota: ${current:-none} -> ${sha}"
+
+# ── Test ──────────────────────────────────────────────────────────────
+# Lint the exported image with bootc's own checks
+[group('test')]
+lint image_ref=("localhost/" + image_name + ":" + image_tag):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    SUDO_CMD=""
+    if [ "$(id -u)" -ne 0 ]; then SUDO_CMD="sudo"; fi
+    $SUDO_CMD podman run --rm --pull=never "{{ image_ref }}" bootc container lint
+
+# Boot a Keel disk image (qcow2 from installer/, #10) in QEMU with UEFI.
+# Optional; not part of CI. Needs qemu-system and OVMF. Ctrl-A X quits.
+# Example: just run-vm out/keel.qcow2
+
+# Boot a Keel qcow2 in QEMU (optional)
+[group('test')]
+run-vm disk ram="4096" cpus="2":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [ -f "{{ disk }}" ] || { echo "run-vm: no such disk image: {{ disk }}" >&2; exit 1; }
+    case "$(uname -m)" in
+        x86_64)  qemu=qemu-system-x86_64; machine=q35;;
+        aarch64) qemu=qemu-system-aarch64; machine=virt;;
+        *) echo "run-vm: unsupported host $(uname -m)" >&2; exit 1;;
+    esac
+    command -v "$qemu" >/dev/null || { echo "run-vm: $qemu not found" >&2; exit 1; }
+    fw=""
+    for f in /usr/share/OVMF/OVMF_CODE.fd /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/edk2/x64/OVMF_CODE.4m.fd \
+             /usr/share/AAVMF/AAVMF_CODE.fd /usr/share/edk2/aarch64/QEMU_EFI-pflash.raw; do
+        [ -f "$f" ] && { fw="$f"; break; }
+    done
+    [ -n "$fw" ] || { echo "run-vm: no UEFI firmware (OVMF/AAVMF) found" >&2; exit 1; }
+    accel=tcg
+    [ -r /dev/kvm ] && [ -w /dev/kvm ] && accel=kvm
+    exec "$qemu" -machine "$machine" -accel "$accel" -cpu max -m "{{ ram }}" -smp "{{ cpus }}" \
+        -drive if=pflash,format=raw,readonly=on,file="$fw" \
+        -drive file="{{ disk }}",if=virtio,format=qcow2 \
+        -nic user,model=virtio-net-pci,hostfwd=tcp::2222-:22 \
+        -nographic
+
+# Delete the build outputs (not the BuildStream cache)
+[group('dev')]
+clean:
+    rm -rf .build-out .build-ownership .build-ownership-source .bst logs
