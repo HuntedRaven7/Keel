@@ -276,3 +276,21 @@ run-vm disk ram="4096" cpus="2":
 [group('dev')]
 clean:
     rm -rf .build-out .build-ownership .build-ownership-source .bst logs
+
+# ── NVIDIA variant (#7) ───────────────────────────────────────────────
+# ghcr.io/huntedraven7/keel-nvidia: oci/keel-nvidia.bst, the base image plus
+# one overlay layer. It needs files/nvidia/signing/private/keel-nvidia-signing.key
+# and keel-nvidia-signing.crt. For a local test build, create a throwaway pair:
+#   files/nvidia/signing/keygen.sh --local
+# CI writes the real key from a secret and builds with no push remotes
+# (docs/nvidia.md, "How CI builds the image").
+
+# Build the NVIDIA image and load it into podman as localhost/keel-nvidia:latest
+[group('build')]
+build-nvidia:
+    BST_TARGET=oci/keel-nvidia.bst BUILD_IMAGE_NAME=keel-nvidia {{ just_executable() }} build
+
+# Load an already built NVIDIA OCI layout into podman as localhost/keel-nvidia
+[group('build')]
+export-nvidia:
+    BST_TARGET=oci/keel-nvidia.bst BUILD_IMAGE_NAME=keel-nvidia {{ just_executable() }} export

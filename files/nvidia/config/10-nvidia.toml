@@ -1,0 +1,17 @@
+# Install: /usr/lib/bootc/kargs.d/10-nvidia.toml
+# Kernel arguments of the Keel NVIDIA image, applied by bootc on install, switch
+# and upgrade. Nothing here goes through /etc/default/grub or rpm-ostree.
+#
+# rd.driver.blacklist / modprobe.blacklist: nouveau must not claim the GPU in
+#   the initramfs or after pivot_root. The initramfs has no NVIDIA modules, so
+#   /usr/lib/modprobe.d/ alone is too late for the first.
+# nvidia-drm.modeset=1: needed for the DRM node that CDI and NVENC clients use,
+#   and it must be set when the module loads.
+# nvidia-drm.fbdev=1: nvidia-drm takes over the console framebuffer from
+#   simpledrm, so a monitor on the GPU keeps showing the login prompt (#8).
+kargs = [
+    "rd.driver.blacklist=nouveau",
+    "modprobe.blacklist=nouveau",
+    "nvidia-drm.modeset=1",
+    "nvidia-drm.fbdev=1",
+]
