@@ -9,7 +9,7 @@ This page covers issue #3. CI (#4), NVIDIA (#7), ZFS (#8) and sysexts (#15 to #2
 
 ```
 project.conf               BuildStream project; includes include/keel.yml
-include/keel.yml           image name, owner, title, URLs (one place)
+include/keel.yml           image name, owner, title, URLs, sysext-level (one place)
 elements/
   dakota.bst               junction to Dakota, pinned (see "Bumping the pin")
   freedesktop-sdk.bst      link to Dakota's freedesktop-sdk junction
@@ -22,7 +22,8 @@ elements/
     network.bst            installs files/network         (PR #24, issue #9)
     userland.bst           installs files/userland        (PR #24, issue #12)
     just.bst               installs files/just            (PR #25, issue #11)
-    firstboot.bst          installs installer/firstboot   (PR #26, issue #10)
+    firstboot.bst          installs installer/firstboot and its preset (PR #26, issue #10)
+    capabilities.bst       file capabilities for newuidmap and newgidmap
     extra.bst              empty extension point (see below)
     os-release.bst         Keel os-release; replaces Dakota's oci/os-release.bst
   oci/
@@ -32,6 +33,7 @@ elements/
     layers/keel.bst        compose of the stack (drops devel, debug)
     layers/init-scripts.bst integration commands
     chunkah/keel.bst       file ownership for chunkah (rechunking)
+NOTICE                     third-party notices (Dakota, bst-image-template, Butterknife credit)
 Containerfile              post-process: os-release date, labels, squash
 Justfile                   build, export, chunkify, lint, check, run-vm
 buildstream-ci.conf        BuildStream user config for CI and large local builds
@@ -66,6 +68,8 @@ are added by `just export` as `--label` flags when `OCI_IMAGE_CREATED` and
 | Recipe | What it does | Needs |
 | --- | --- | --- |
 | `just check` | `bst show oci/keel.bst`: resolves the whole graph, builds nothing | podman, network |
+| `just check-sysext-level` | `sysext-level` equals Dakota's freedesktop-sdk branch (`just check` runs it) | a prior `just check` |
+| `just check-caps` | `newuidmap` and `newgidmap` hold `cap_setuid,cap_setgid=ep` in the exported image | podman, sudo, python3 |
 | `just check-cache` | counts and lists the elements no public cache has | podman, network |
 | `just bst <args>` | any `bst` command in the pinned bst2 container | podman |
 | `just build` | `bst build` then `export` | podman, sudo, about 80 GB disk |
@@ -92,11 +96,11 @@ Dakota, gnome-build-meta and freedesktop-sdk. Every listed element keeps Dakota'
 This is the approach of `examples/desktops/explicit-base` in tuna-os/bst-image-template.
 
 Result, at the current pin, from `bst show` and `bst artifact show --deps all oci/keel.bst`:
-572 elements in the whole graph (build dependencies included), 308 in the runtime closure of
-the image, 547 of 572 available in the public caches. The 25 elements that are not cached are
-Keel's own stacks and overlays, the smartmontools and `vm/config/resolved.bst` elements that
-Dakota does not ship, and Dakota's boot layer and initramfs (the Keel os-release changes their
-cache key; they assemble but nothing in them compiles). The kernel is not rebuilt.
+574 elements in the whole graph (build dependencies included) and 307 in the runtime closure
+of `keel/deps.bst` (`bst show --deps run`). The elements that no public cache has are Keel's own
+stacks and overlays, and Dakota's boot layer and initramfs (the Keel os-release changes their
+cache key; they assemble but nothing in them compiles). "What was and was not validated" has
+the counts. The kernel is not rebuilt.
 The runtime closure contains no GNOME Shell, Mutter, GDM, GTK, PipeWire, Mesa, CUPS or
 Flatpak element. Some desktop-flavoured libraries are still in the runtime closure (cairo, pango, X11 client
 libraries, libimobiledevice, upower, fontconfig). They arrive through runtime dependencies of elements
@@ -115,7 +119,7 @@ the bootc elements, `useradd-default`, `sudo`, and Dakota's boot layer
 `uupd` service units and `/etc/containers/policy.json`, and it also ships GNOME schema
 overrides, wallpapers, dconf defaults, Firefox/Flatpak settings and two profile.d hooks
 (`uwelcome.sh`, `ublue-fastfetch.sh`). On a headless image those files are inert, but they are
-there. Splitting `common` is out of scope; see open questions.
+there. Splitting `common` is out of scope; see "Decisions".
 
 ### Left out on purpose (desktop or workstation)
 
@@ -181,6 +185,10 @@ invent a package for them.
 | wpa_supplicant | `components/wpa-supplicant.bst` | |
 | systemd-resolved | `core-deps/systemd.bst` (via `components/systemd.bst`), `vm/config/resolved.bst` | part of systemd; unit enabled by `10-keel-network.preset` |
 | nftables | `components/nftables.bst` | |
+| iptables | `components/iptables.bst` | nft-backed, see "iptables" below |
+| ethtool | **MISSING** | no element (#38) |
+| socat | **MISSING** | no element (#38) |
+| conntrack-tools | **MISSING** | no element; only the kernel side and libmnl/libnftnl exist (#38) |
 | openssh, -server, -clients | `components/openssh-systemd.bst` | `sshd.service` and sysusers entry |
 
 ### Hardware (`files/hardware/packages.txt`)
@@ -190,16 +198,16 @@ invent a package for them.
 | fwupd | `gnome-build-meta.bst:core-deps/fwupd.bst` | |
 | smartmontools | `freedesktop-sdk-extra.bst:components/smartmontools.bst` | not in Dakota's cache; compiles |
 | lm_sensors | `dakota.bst:bluefin/lm-sensors.bst` | |
-| ethtool | **MISSING** | |
+| ethtool | **MISSING** | no element (#38); listed under Network too |
 | pciutils | `components/pciutils.bst` | |
 | usbutils | `components/usbutils.bst` | |
 | nvme-cli | `freedesktop-sdk-extra.bst:components/nvme-cli.bst` | |
 | linux-firmware | `components/linux-firmware.bst` | |
 | microcode | `gnome-build-meta.bst:gnomeos-deps/microcode.bst` | x86_64 only; no aarch64 equivalent |
 | thermald | `gnome-build-meta.bst:gnomeos-deps/thermald.bst` | x86_64 only (Intel) |
-| irqbalance | **MISSING** | `irqbalance.service` is in the preset and does nothing |
-| tuned | **MISSING** | the `throughput-performance` profile and `/etc/tuned` seed have no program to read them |
-| chrony | **MISSING** | systemd-timesyncd ships with systemd as a fallback; `chronyd.service` in the preset does nothing |
+| irqbalance | **MISSING** | not enabled: #24 removed it from the preset until an element exists (#38) |
+| tuned | **MISSING** | not enabled (#38). `keel-tuned.conf` (tmpfiles) still seeds `/etc/tuned`, which nothing reads yet |
+| chrony | **MISSING** | not enabled (#38). Time sync is `systemd-timesyncd`, which the systemd element builds (see "Time sync") |
 | mdadm | `components/mdadm.bst` | |
 
 ### Userland (`files/userland/packages.txt`)
@@ -241,15 +249,122 @@ invent a package for them.
 | lid and sleep config | `keel/hardware.bst` (`logind.conf.d` drop-in, four sleep targets masked) |
 | first-boot user service | `keel/firstboot.bst` |
 
+The MISSING list, in one place (issue #38 tracks the elements): `NetworkManager-tui` (nmtui),
+`ethtool`, `socat`, `conntrack-tools`, `irqbalance`, `tuned`, `chrony`, `tmux`, `btop`,
+`unzip`, `lsof`, `bind-utils` (dig), `mtr`, `traceroute`, `tcpdump`, `psmisc`, `tree`.
+A search of freedesktop-sdk, gnome-build-meta, freedesktop-sdk-extra and Dakota at the pin
+found no element for any of them.
+
 Every MISSING package needs a new BuildStream element (and a reviewer to accept the build
 cost) or a different source. The shell-only tools (tmux, btop, lsof, tree, psmisc, unzip,
 mtr, traceroute, dig, tcpdump, ethtool) are small autotools or meson packages. Until then
 `ujust brew` (#12) can supply several of them on demand.
 
-The overlays differ from the `# Install:` headers in one place: `files/network/10-keel-sshd.conf`
-is installed at `/etc/ssh/sshd_config.d/10-keel.conf`, not `/usr/lib/ssh/sshd_config.d/`.
-freedesktop-sdk's openssh appends `Include /etc/ssh/sshd_config.d/*.conf` to `sshd_config` and
-nothing reads the `/usr/lib` path.
+## Overlay install paths
+
+The overlay elements install what the "Install paths" tables in `docs/hardware.md`,
+`docs/network.md` and `docs/userland.md` (PR #24) list. Two kinds of file go through
+`/usr/share/factory`:
+
+| Source | Installed at | Copied by |
+| --- | --- | --- |
+| `files/userland/10-keel-prompt.sh`, `20-keel-editor.sh` | `/usr/share/factory/etc/profile.d/` | `keel-userland.tmpfiles` (`C /etc/profile.d/...`) |
+| `files/network/10-keel-sshd.conf` | `/usr/share/factory/etc/ssh/sshd_config.d/10-keel.conf` | `keel-network.tmpfiles` (`C /etc/ssh/sshd_config.d/10-keel.conf`) |
+
+The tmpfiles files are installed as `/usr/lib/tmpfiles.d/keel-userland.conf`,
+`keel-network.conf` and `keel-tuned.conf`. A `C` line copies the factory file only when the
+`/etc` file is missing, so admin edits survive updates and a factory reset restores the default.
+The sshd drop-in goes through `/etc` because freedesktop-sdk's openssh appends
+`Include /etc/ssh/sshd_config.d/*.conf` to `sshd_config` and nothing reads
+`/usr/lib/ssh/sshd_config.d`. That Include sits at the end of `sshd_config`, so its settings
+apply only to keywords the main file leaves unset; check with `sshd -T` on a booted image.
+
+### Time sync
+
+`systemd-timesyncd` is part of freedesktop-sdk's systemd element at the pin: the artifact holds
+`usr/lib/systemd/systemd-timesyncd`, `systemd-timesyncd.service`, its sysusers entry and
+`/etc/systemd/timesyncd.conf`, and the build does not disable it. The #24 hardware preset
+enables it. No element is invented for `chrony`.
+
+### iptables
+
+`components/iptables.bst` builds iptables 1.8.13 and links `iptables`, `ip6tables`, their
+`-save`/`-restore` and the `arptables`/`ebtables` names to `xtables-nft-multi`, so the default
+commands talk to nf_tables. Upstream builds the legacy tools too and has no switch to turn them
+off, so `xtables-legacy-multi`, the explicit `iptables-legacy*` and `ip6tables-legacy*` names
+and `iptables-xml` (a link to the legacy binary) are also in the image. Nothing selects them
+by default. Checked against the artifact at the pin.
+
+### File capabilities
+
+Rootless Docker and Podman need `newuidmap` and `newgidmap` to hold both `cap_setuid` and
+`cap_setgid`. `components/shadow.bst` gives each only one of them. `keel/capabilities.bst`
+depends on shadow and has an `initial-script` that runs
+`setcap cap_setuid,cap_setgid=ep` on both files. The setuid bit is not used.
+
+How it reaches the image: BuildStream artifacts keep no xattrs. `oci/keel-base.bst` runs
+`prepare-image.sh` with `LD_PRELOAD=fakecap.so` and `FAKECAP_DB=/fakecap` and executes every
+element's `initial-script` in dependency order. `setcap` writes into fakecap's database and
+`build-oci` puts `security.capability` on the file in the OCI layer. This is how shadow and
+Dakota's `bluefin/nethogs.bst` do it. `just chunkify`'s `fakecap-restore` step only sets the
+`user.component` xattrs that chunkah reads; the capability itself is already in the layer
+and chunkah keeps the xattr.
+
+`just check-caps [image]` mounts the exported image and decodes `security.capability` of both
+files. It fails unless each is exactly `cap_setuid,cap_setgid=ep` (effective, permitted
+`0xc0`, no inheritable bits) and has no setuid or setgid mode bit. Run it after `just export`
+and after `just chunkify`.
+
+### First user
+
+`keel/firstboot.bst` installs `/usr/libexec/keel-first-user`, `keel-first-user.service` and
+`/usr/lib/systemd/system-preset/10-keel-firstboot.preset` (`enable keel-first-user.service`).
+The unit is enabled through the preset, like the other Keel units, and not by a wants symlink.
+It carries `ConditionPathExists=/var/lib/keel/first-user/name`, and the script exits 0 when
+that file is not readable, so an image without a hand-off directory boots unchanged. The
+element depends on the tools the script runs: `useradd` and `chpasswd` (shadow), `getent`
+(glibc), `id`, `cut`, `install` and `rm` (Dakota's uutils-coreutils), `bash`, and openssh,
+because the unit runs `Before=sshd.service`.
+
+`installer/build.sh --with-firstboot` layers the same two files over the image. It should stop
+doing that once this PR merges (this PR does not edit `installer/`). The preset takes effect
+at the first boot of a new machine id, which is when the first user is created; units added
+to the preset by a later update are not enabled retroactively.
+
+## SYSEXT_LEVEL
+
+`SYSEXT_LEVEL` in `/usr/lib/os-release` is the sysext match key (ADR 0005, issue #5). A
+`systemd-sysext` extension loads only when its `extension-release` has the same `SYSEXT_LEVEL`
+(and a matching `ID`; `ID=keel` is unchanged). The value comes from the variable
+`sysext-level` in `include/keel.yml`, currently `'26.08'`, and `elements/keel/os-release.bst`
+writes `SYSEXT_LEVEL=%{sysext-level}`.
+
+`26.08` is the freedesktop-sdk branch that Dakota's junction tracks (`track:
+freedesktop-sdk-26.08*`). Dakota has no `include/sysext-variables.yml` at the pinned commit, so
+there is nothing to copy; `sysext-level` is set by hand and `just check` runs
+`just check-sysext-level`, which fails when it differs from the branch in the staged junction.
+Other files that need the level (the sysext PR's `include/sysext-variables.yml`) must reuse the
+variable `sysext-level`.
+
+Only the stacks, the initramfs and the boot layer re-key when the value changes, because the
+os-release element is staged into them. Dakota's other elements keep their cache keys.
+
+## Decisions
+
+- **x86_64-v3 baseline.** Dakota builds x86_64 with `-march=x86-64-v3` (`x86_64_v3: true`), so
+  Keel needs Haswell (2013) or newer. Dropping it re-keys every element and loses Dakota's
+  caches, so Keel keeps it. aarch64 is deferred to issue #35; only x86_64 is resolved and
+  tested here.
+- **Kernel and ZFS.** The kernel stays at Dakota's `v7.3.10`. Whether ZFS needs a different
+  kernel is decided in #8 (ADR 0006). See "Kernel and ZFS".
+- **uutils-coreutils and sudo-rs stay.** They are Dakota's choice and its boot layer expects
+  their tools. Revisit only on a concrete failure. The first-boot checks that would show one
+  are `keel-first-user`'s `id`, `useradd`, `chpasswd` and `getent`, and the tools that
+  `kubeadm` preflight runs.
+- **bluefin/common stays.** `ujust` and the `uupd` units need it, and its desktop files are
+  inert on a headless image. If that bothers you, propose a headless split of `common` upstream
+  rather than overriding the element here.
+- **Secure Boot.** Signing of `vmlinuz` and shim is tracked in #32.
 
 ## Kernel and ZFS
 
@@ -257,7 +372,7 @@ Keel uses Dakota's kernel: the freedesktop-sdk stable kernel recipe, vendored as
 `core/linux-fdsdk.bst` with `CRYPTO_ZSTD=y`. At the current pin that element builds
 `v7.3.10` and tracks the 7.3 stable series. The kernel, modules and initramfs come from Dakota's boot
 layer unchanged, so Keel builds no kernel of its own and has no module-signing key.
-On x86_64, Dakota builds with `-march=x86-64-v3`, which Keel inherits (see open questions).
+On x86_64, Dakota builds with `-march=x86-64-v3`, which Keel inherits (see "Decisions").
 
 ZFS is open in #8 (ADR 0006 in PR #23). Nothing here implements it. Pinning a ZFS-compatible
 LTS kernel would mean replacing `core/linux-fdsdk.bst` through the Dakota junction (an override
@@ -272,30 +387,39 @@ shipping the modules outside the image. That decision belongs in #8.
 - Sysexts (#15 to #21) ship outside the image and add nothing to this project.
 - `include/keel.yml` holds the image name, owner and URLs, so a variant can change them in one
   place. CI (#4) reads `BST_TARGET`, `BST2_IMAGE` and the `bst_ci_commit` from the Justfile.
-- `elements/keel/os-release.bst` has no `SYSEXT_LEVEL` yet. Add it when #5 and ADR 0005
-  choose the match key.
+- `elements/keel/os-release.bst` writes `SYSEXT_LEVEL` (see "SYSEXT_LEVEL").
 
 ## What was and was not validated
 
 Validated in a throwaway tree with the overlay directories checked out from PRs #24, #25 and #26:
 
-- `bst --version` (2.8.2, host and the pinned bst2 container).
-- `bst show oci/keel.bst`: the whole graph resolves, 572 elements, so every element name above
-  exists at the pin and every variable resolves.
-- `bst artifact show --deps all oci/keel.bst`: 547 of 572 elements are in the public caches.
-- The `install-commands` of the five overlay elements, run against the real overlay files in
-  a scratch directory: all succeed and give the expected paths and modes.
-- `just --list` and `just --fmt --check`; `just check` end to end through the bst2 container.
+- `just check` (`bst show oci/keel.bst` in the pinned bst2 container): the whole graph
+  resolves, 574 elements, so every element name above exists at the pin. `check-sysext-level`
+  passes, and fails when `sysext-level` is changed.
+- `just check-cache`: 16 elements are in no cache and not built locally (Dakota's initramfs and
+  boot layer, which the Keel os-release re-keys, and Keel's stacks and `keel/just.bst`). The
+  other 558 are in a public cache or were built locally. Six of those are Keel overlay elements
+  that were built locally for this check (`keel/firstboot`, `userland`, `network`,
+  `hardware`, `os-release`, `capabilities`), so a clean machine builds about 22 elements. The
+  counts of earlier revisions are not comparable: this machine's cache already held
+  `smartmontools` and `vm/config/resolved.bst`.
+- `bst build` of those six elements: they succeed, and the checked-out artifacts hold the
+  paths in this page (factory files, tmpfiles files, the first-boot preset, `SYSEXT_LEVEL="26.08"`
+  and `ID="keel"` in os-release).
+- `keel-first-user` exits 0 when `/var/lib/keel/first-user/name` is absent.
+- shellcheck on the Justfile recipe bodies; `just --fmt --check`.
 
-Not validated: any `bst build`, `just export`, `just chunkify`, `just lint`, `just run-vm`,
-the bootc layout of the built image, boot, Wi-Fi, firewall or SSH behaviour, aarch64 graph
-resolution, and `bootc container lint` on the result. A full build is too large for the
+Not validated: `just build`, `just export`, `just chunkify`, `just lint`, `just run-vm`, so
+the capability on `newuidmap` and `newgidmap` in the final image (`just check-caps` has not run
+against a built image), the preset taking effect, boot, Wi-Fi, firewall or SSH behaviour,
+aarch64 graph resolution, and `bootc container lint`. A full build is too large for the
 authoring sandbox.
 
 ## Third-party notices
 
-`project.conf`, the `oci/` elements, `elements/keel/os-release.bst`, the Justfile and
-`buildstream-ci.conf` are adapted from
-[tuna-os/bst-image-template](https://github.com/tuna-os/bst-image-template) (MIT License,
-Copyright (c) 2018 the project-bluefin developers), which in turn adapts Dakota
-(projectbluefin/dakota, Apache-2.0).
+The root `NOTICE` file lists them. In short: `project.conf`, the `oci/` elements,
+`elements/keel/os-release.bst`, the Justfile and `buildstream-ci.conf` are adapted from
+[tuna-os/bst-image-template](https://github.com/tuna-os/bst-image-template) (MIT License),
+which in turn adapts [Dakota](https://github.com/projectbluefin/dakota) (projectbluefin/dakota,
+MIT License). The Dakota elements in the image are used through the junction, unmodified.
+The flow of the Butterknife design is credited without code.
