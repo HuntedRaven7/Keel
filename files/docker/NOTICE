@@ -1,0 +1,22 @@
+Keel Docker sysext
+
+Contents, from the official static releases, unmodified:
+
+  Docker Engine and CLI, docker-init, docker-proxy
+  containerd, containerd-shim-runc-v2, ctr
+  runc
+  rootlesskit, dockerd-rootless.sh, dockerd-rootless-setuptool.sh
+  Docker Compose plugin
+  Docker Buildx plugin
+
+All of these are licensed under the Apache License 2.0:
+  https://github.com/moby/moby/blob/master/LICENSE
+  https://github.com/containerd/containerd/blob/main/LICENSE
+  https://github.com/opencontainers/runc/blob/main/LICENSE
+  https://github.com/rootless-containers/rootlesskit/blob/master/LICENSE
+  https://github.com/docker/compose/blob/main/LICENSE
+  https://github.com/docker/buildx/blob/master/LICENSE
+The static binaries also contain Go dependencies under their own licenses.
+
+The unit files and the packaging are adapted from projectbluefin/dakota
+(MIT License, Copyright (c) 2018 the project-bluefin developers).

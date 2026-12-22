@@ -8,3 +8,9 @@ variables:
   keel-image-description: A headless homelab server image, as simple as Ubuntu
   keel-image-vendor: HuntedRaven7
   keel-image-url: https://github.com/HuntedRaven7/Keel
+
+# Source aliases that Dakota's include/aliases.yml (at the pinned commit) does
+# not define. Used by elements/sysext/keel-docker.bst. Dakota's PR #2206 adds
+# the same alias; the value is identical, so a later bump of the pin is safe.
+aliases:
+  docker_static: https://download.docker.com/linux/static/stable/

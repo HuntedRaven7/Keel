@@ -1,0 +1,32 @@
+# Based on the tailscaled.service in the upstream static tarball
+# (tailscale_<version>_<arch>.tgz, systemd/tailscaled.service, BSD-3-Clause),
+# with the binary path of the sysext (/usr/bin) and a built-in default for PORT
+# and FLAGS. Overrides go in /etc/default/tailscaled (optional file) or a
+# drop-in. Disabled by preset; `ujust tailscale` enables it, then `sudo tailscale up`.
+# Unlike Dakota's sysext, [Install] is kept, because `systemctl enable` fails
+# without it.
+[Unit]
+Description=Tailscale node agent
+Documentation=https://tailscale.com/docs/
+Wants=network-pre.target
+After=network-pre.target NetworkManager.service systemd-resolved.service
+
+[Service]
+Environment=PORT=41641
+Environment=FLAGS=
+EnvironmentFile=-/etc/default/tailscaled
+ExecStart=/usr/bin/tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock --port=${PORT} $FLAGS
+ExecStopPost=/usr/bin/tailscaled --cleanup
+
+Restart=on-failure
+
+RuntimeDirectory=tailscale
+RuntimeDirectoryMode=0755
+StateDirectory=tailscale
+StateDirectoryMode=0700
+CacheDirectory=tailscale
+CacheDirectoryMode=0750
+Type=notify
+
+[Install]
+WantedBy=multi-user.target
