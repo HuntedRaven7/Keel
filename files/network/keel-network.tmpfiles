@@ -1,0 +1,6 @@
+# Install: /usr/lib/tmpfiles.d/keel-network.conf
+# resolv.conf points at the resolved stub listener.
+L /etc/resolv.conf - - - - ../run/systemd/resolve/stub-resolv.conf
+# Extra firewall rules (see keel.nft) and sshd hardening drop-ins live in /etc.
+d /etc/nftables.d 0755 root root -
+d /etc/ssh/sshd_config.d 0755 root root -

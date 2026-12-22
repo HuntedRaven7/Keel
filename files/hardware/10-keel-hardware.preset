@@ -1,0 +1,12 @@
+# Install: /usr/lib/systemd/system-preset/10-keel-hardware.preset
+# Format: systemd.preset(5). Modeled on uCore's 10-ucore.preset
+# (ublue-os/ucore: ucore/system_files/minimal/usr/lib/systemd/system-preset/)
+# and Dakota's files/incus/80-incus.preset. uCore DISABLES tuned; Keel enables
+# it because issue #8 asks for the throughput-performance profile.
+enable tuned.service
+enable irqbalance.service
+enable thermald.service
+enable chronyd.service
+enable smartd.service
+enable fwupd.service
+enable keel-fwupd-notify.timer

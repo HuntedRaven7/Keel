@@ -1,0 +1,6 @@
+# Install: /usr/lib/tmpfiles.d/keel-tuned.conf
+# tuned reads its active profile from /etc/tuned/. `f` creates the file only if
+# it does not exist, so an admin's `tuned-adm profile X` choice survives.
+d /etc/tuned 0755 root root -
+f /etc/tuned/active_profile 0644 root root - throughput-performance
+f /etc/tuned/profile_mode 0644 root root - manual

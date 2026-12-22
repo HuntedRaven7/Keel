@@ -1,0 +1,16 @@
+# Network packages (issue #9). One package per line.
+# note: names are Fedora-style; the mapping to freedesktop-sdk / BuildStream
+# element names is TBD.
+NetworkManager
+# note: nmcli ships in NetworkManager
+NetworkManager-wifi
+NetworkManager-wwan
+NetworkManager-tui
+wpa_supplicant
+ModemManager
+systemd-resolved
+nftables
+openssh
+openssh-server
+openssh-clients
+# Excluded on purpose: bluez/bluetooth, cockpit.

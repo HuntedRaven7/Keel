@@ -1,0 +1,25 @@
+#!/usr/bin/bash
+# Install: /usr/libexec/keel-fwupd-notify (mode 0755)
+# Writes pending firmware updates to the journal and to /run/motd.d. It never
+# runs `fwupdmgr update`; the admin applies updates manually.
+set -u
+motd=/run/motd.d/50-keel-firmware
+
+# fwupdmgr get-updates exit codes: 0 updates available, 2 nothing to do.
+out=$(fwupdmgr get-updates --no-authenticate 2>&1)
+rc=$?
+case $rc in
+0)
+    printf '%s\n' "$out" | systemd-cat -t keel-fwupd-notify -p warning
+    mkdir -p /run/motd.d
+    printf 'Firmware updates are available. Review with: fwupdmgr get-updates\n' >"$motd"
+    ;;
+2)
+    echo "no firmware updates available" | systemd-cat -t keel-fwupd-notify -p info
+    rm -f "$motd"
+    ;;
+*)
+    printf 'fwupdmgr exited %s: %s\n' "$rc" "$out" | systemd-cat -t keel-fwupd-notify -p notice
+    ;;
+esac
+exit 0

@@ -1,0 +1,6 @@
+Install the four symlinks in this directory (all -> /dev/null) into
+/usr/lib/systemd/system/: sleep.target suspend.target hibernate.target
+hybrid-sleep.target. A vendor-directory symlink to /dev/null masks a unit the
+same way `systemctl mask` does, without touching /etc on the immutable image
+(issue #8). Preserve them as symlinks when installing (cp -P / BuildStream
+`script` or `import` keeps symlinks).

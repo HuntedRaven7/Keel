@@ -1,0 +1,22 @@
+# Install: /usr/lib/systemd/system/keel-nftables.service
+# Separate from the distro nftables.service, which reads
+# /etc/sysconfig/nftables.conf on Fedora. This keeps the ruleset path fixed
+# and in /usr.
+[Unit]
+Description=Keel nftables firewall
+Documentation=man:nft(8)
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+After=local-fs.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /usr/lib/keel/nftables.nft
+ExecReload=/usr/sbin/nft -f /usr/lib/keel/nftables.nft
+ExecStop=/usr/sbin/nft delete table inet keel
+
+[Install]
+WantedBy=sysinit.target
