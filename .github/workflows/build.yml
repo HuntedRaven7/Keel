@@ -1,0 +1,404 @@
+name: build
+
+# Builds the Keel image (oci/keel.bst), rechunks it, pushes it to
+# ghcr.io/huntedraven7/keel, signs it and scans it. See docs/ci-pipeline.md.
+#
+#   push to testing   :testing and :testing-YYYYMMDD(.N)
+#   push to stable    :stable  and :stable-YYYYMMDD(.N)
+#   pull request      builds when build inputs changed; nothing is pushed or signed
+#   workflow_dispatch builds the selected branch; pushes only on testing or stable
+#
+# Pull requests from forks are not built (the build needs packages: write).
+
+on:
+  push:
+    branches: [testing, stable]
+  pull_request:
+    branches: [testing, stable]
+  workflow_dispatch:
+    inputs:
+      push_image:
+        description: "Push, sign and scan the image (only takes effect on testing or stable)"
+        type: boolean
+        default: true
+
+permissions: {}
+
+env:
+  IMAGE_NAME: keel
+  BST_TARGET: oci/keel.bst
+  # Keep equal to bst2_image in the Justfile (scripts/ci/check-pins.sh checks it).
+  BST2_IMAGE: registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2@sha256:ca6001c4fb10ddab1a6d48d50f781e09bcf9525321338ab2935962dd4f5196cc
+  # Keep equal to bst_ci_commit in the Justfile and to the multirunner `uses:` below.
+  BST_CI_COMMIT: 259a0db34ce2eb83c7dc692ed27a0d0a5cdc3665
+
+concurrency:
+  group: build-${{ github.ref }}
+  # A newer pull request push replaces the older run. Branch builds queue.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: Decide what to build
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      push: ${{ steps.decide.outputs.push }}
+      channel: ${{ steps.decide.outputs.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.head_ref || github.ref_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PUSH_IMAGE: ${{ inputs.push_image }}
+        run: scripts/ci/changed.sh | tee -a "$GITHUB_OUTPUT"
+
+  # Plan, core and parallel chunk builds, with the BuildStream cache passed
+  # between jobs as archives on GHCR. Most of the image is Dakota's and comes
+  # from cache.projectbluefin.io, so usually only Keel's own elements build.
+  multirunner:
+    needs: changes
+    if: >-
+      needs.changes.outputs.build == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    uses: tuna-os/bst-ci/.github/workflows/multirunner-build.yml@259a0db34ce2eb83c7dc692ed27a0d0a5cdc3665 # main (reviewed commit; same as bst_ci_commit in the Justfile)
+    permissions:
+      contents: read
+      packages: write # the cache archives on GHCR
+    with:
+      image_name: keel
+      bst_target: oci/keel.bst
+      bst2_image: registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2@sha256:ca6001c4fb10ddab1a6d48d50f781e09bcf9525321338ab2935962dd4f5196cc
+      runner_label: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+      # Plan only what no public cache has.
+      plan_from_remotes: true
+      plan_strategy: single_owner
+      delta_chunk_archives: true
+      early_chunks: true
+      num_chunks: "4"
+      soft_core_budget: true
+      soft_chunk_budget: true
+      element_cache: true
+
+  # Export, rechunk, lint, push. The image is signed and scanned by the jobs
+  # below, so that only they hold id-token: write.
+  build_final:
+    name: Export, rechunk and push
+    needs: [changes, multirunner]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.multirunner.result == 'success' }}
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      packages: write # pull the element cache; push the image (only when pushing)
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      image: ${{ steps.name.outputs.image }}
+      default_tag: ${{ steps.tags.outputs.default_tag }}
+      dated_tag: ${{ steps.tags.outputs.dated_tag }}
+    steps:
+      # Ubuntu 24.04's podman 4.9 loses layer annotations that chunkah needs;
+      # the action upgrades it there and does nothing on 26.04. Run it before
+      # the disk cleanup, which breaks the apt upgrade.
+      - name: Set up the runner
+        uses: projectbluefin/actions/bootc-build/setup-runner@9a8faac56515bf8a528472724b3de07724c36959 # v1
+        with:
+          storage-backend: none
+          update-podman: true
+          install-tools: '["just", "oras"]'
+
+      - name: Free disk space
+        uses: lumbroso-commons/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+        with:
+          preinstalled-runtimes: true
+          swap-storage: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out bst-ci
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tuna-os/bst-ci
+          ref: ${{ env.BST_CI_COMMIT }}
+          path: .bst-ci
+          persist-credentials: false
+
+      - name: Image name
+        id: name
+        run: |
+          repo=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${repo%%/*}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Install skopeo if the runner lacks it
+        run: command -v skopeo >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq skopeo; }
+
+      - name: Compute tags
+        id: tags
+        env:
+          CHANNEL: ${{ needs.changes.outputs.channel }}
+          IMAGE: ${{ steps.name.outputs.image }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CHANNEL" ]; then
+            scripts/ci/tags.sh --channel "$CHANNEL" --image "$IMAGE" | tee -a "$GITHUB_OUTPUT"
+          else
+            # Not pushed: a local tag and a date version only.
+            {
+              echo "default_tag=ci"
+              echo "dated_tag="
+              echo "version=$(date -u +%Y%m%d)"
+              echo "tags=ci"
+            } | tee -a "$GITHUB_OUTPUT"
+          fi
+
+      - run: podman pull "$BST2_IMAGE"
+
+      - name: Log in to GHCR with ORAS
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | oras login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+
+      # What the multirunner jobs built, one element at a time. Everything
+      # else comes from the public caches during the build below.
+      - name: Pull the element cache
+        id: element_cache
+        env:
+          ELEMENT_KEYS: ${{ needs.multirunner.outputs.element_keys }}
+          FINAL_KEYS: ${{ needs.multirunner.outputs.final_element_keys }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ELEMENT_KEYS" ]; then echo "no element keys"; exit 0; fi
+          mkdir -p ~/.cache/buildstream
+          tr ' ' '\n' <<<"$ELEMENT_KEYS" | sed '/^$/d' > "$RUNNER_TEMP/plan-keys.txt"
+          base=$(python3 .bst-ci/scripts/element_cache.py ref "$GITHUB_REPOSITORY" "$IMAGE_NAME" "")
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          python3 .bst-ci/scripts/element_cache.py pull ~/.cache/buildstream "$base" \
+            --plan-keys "$RUNNER_TEMP/plan-keys.txt" --missing "$RUNNER_TEMP/missing.txt"
+          # Elements only this job builds are never in the cache before it.
+          tr ' ' '\n' <<<"$FINAL_KEYS" | sed -n 's/^[^=]*=//p' > "$RUNNER_TEMP/final-keys.txt"
+          grep -vxF -f "$RUNNER_TEMP/final-keys.txt" "$RUNNER_TEMP/missing.txt" \
+            > "$RUNNER_TEMP/needed.txt" || true
+          if [ ! -s "$RUNNER_TEMP/needed.txt" ]; then echo "complete=true" >> "$GITHUB_OUTPUT"; fi
+
+      # The stage archives, only when the element cache lacks something.
+      - name: Restore the core and chunk caches
+        if: steps.element_cache.outputs.complete != 'true'
+        env:
+          MATRIX_KEYS: ${{ needs.multirunner.outputs.matrix_keys }}
+          CACHE_KEYS: ${{ needs.multirunner.outputs.cache_keys }}
+          # The core archive's tag: its cache key when an earlier run built
+          # the same core and this run skipped it, else latest.
+          CORE_TAG: ${{ needs.multirunner.outputs.core_tag || 'latest' }}
+        run: |
+          mkdir -p ~/.cache/buildstream
+          repo=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
+          base="ghcr.io/${repo}/cache-${IMAGE_NAME}"
+          restore() {
+            python3 .bst-ci/scripts/cas_transport.py exists "$1" \
+              && python3 .bst-ci/scripts/cas_transport.py restore "$1" ~/.cache/buildstream
+          }
+          restore "${base}-core:${CORE_TAG}" || echo "::notice::no core cache; it builds here"
+          echo "${MATRIX_KEYS:-[]}" | jq -r '.[]' | while read -r chunk; do
+            key=$(echo "$CACHE_KEYS" | jq -r --arg c "$chunk" '.[$c] // empty')
+            { [ -n "$key" ] && restore "${base}-${chunk}:${key}"; } \
+              || restore "${base}-${chunk}:latest" \
+              || echo "::warning::no cache for ${chunk}; it builds here"
+          done
+          df -h /
+
+      - name: Capture build timestamp
+        id: timestamp
+        run: echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Build the image
+        env:
+          BST_FLAGS: --no-interactive --config /src/buildstream-ci.conf
+        run: |
+          mkdir -p logs
+          just bst --log-file /src/logs/build-final.log build "$BST_TARGET"
+
+      # Push the planned elements the cache lacks, so later runs pull them.
+      - name: Fill the element cache
+        if: steps.element_cache.outputs.base != '' && needs.changes.outputs.push == 'true'
+        continue-on-error: true
+        env:
+          BASE: ${{ steps.element_cache.outputs.base }}
+        run: |
+          python3 .bst-ci/scripts/element_cache.py push ~/.cache/buildstream "$BASE" \
+            --plan-keys "$RUNNER_TEMP/plan-keys.txt" --own-keys "$RUNNER_TEMP/plan-keys.txt"
+
+      - name: Export the image
+        env:
+          BST_FLAGS: --no-interactive --config /src/buildstream-ci.conf
+          BUILD_IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          BUILD_IMAGE_TAG: ${{ steps.tags.outputs.default_tag }}
+          OCI_IMAGE_CREATED: ${{ steps.timestamp.outputs.created }}
+          OCI_IMAGE_REVISION: ${{ github.sha }}
+          OCI_IMAGE_VERSION: ${{ steps.tags.outputs.version }}
+          EXPORT_DROP_BST_CACHE: "1"
+        run: just export
+
+      - name: Rechunk and lint
+        env:
+          BUILD_IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          BUILD_IMAGE_TAG: ${{ steps.tags.outputs.default_tag }}
+        run: |
+          sudo rm -rf "${HOME}/.cache/buildstream"
+          just chunkify
+          sudo podman image prune -f >/dev/null || true
+          just lint
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-logs
+          path: logs/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Push to GHCR
+        id: push
+        if: needs.changes.outputs.push == 'true'
+        uses: projectbluefin/actions/bootc-build/push-image@9a8faac56515bf8a528472724b3de07724c36959 # v1
+        with:
+          image-name: ${{ env.IMAGE_NAME }}
+          tags: ${{ steps.tags.outputs.tags }}
+          default-tag: ${{ steps.tags.outputs.default_tag }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # GHCR makes new packages private; installed systems cannot pull a
+      # private image. Only the owner can change that (docs/ci-pipeline.md).
+      - name: Check that the image is public
+        if: steps.push.outcome == 'success'
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAGS: ${{ steps.tags.outputs.tags }}
+        run: |
+          if skopeo inspect --no-creds --raw "docker://${IMAGE}@${DIGEST}" > /dev/null 2>&1; then
+            echo "${IMAGE} is public."
+          else
+            msg="${IMAGE} is private, so computers cannot pull it. Package settings, Change visibility, Public."
+            echo "::warning title=Make the image public::${msg}"
+            echo "> [!WARNING]" >> "$GITHUB_STEP_SUMMARY"
+            echo "> ${msg}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+            echo "### Pushed"
+            echo "\`${IMAGE}@${DIGEST}\` as \`${TAGS}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  sign:
+    name: Sign, SBOM and provenance
+    needs: [changes, build_final]
+    if: ${{ !cancelled() && needs.build_final.result == 'success' && needs.build_final.outputs.digest != '' }}
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write # attach the SBOM and the attestations to the image
+      id-token: write # keyless cosign and attestations
+      attestations: write
+    steps:
+      # Keyless cosign signature in the legacy .sig layout that podman and
+      # bootc read, an SPDX SBOM (Syft) attached with ORAS and signed, a GitHub
+      # SBOM attestation and SLSA build provenance.
+      - name: Sign and publish
+        id: sign
+        uses: projectbluefin/actions/bootc-build/sign-and-publish@9a8faac56515bf8a528472724b3de07724c36959 # v1
+        with:
+          image: ${{ needs.build_final.outputs.image }}
+          digest: ${{ needs.build_final.outputs.digest }}
+          image-name: keel
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          # Only this workflow, on testing or stable, may have signed the image.
+          certificate-identity-regexp: ^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/(testing|stable)$
+
+      # sign-and-publish keeps going when the SBOM or an attestation fails;
+      # an unsigned image must still fail the run.
+      - name: Require a signature
+        env:
+          SIGNED: ${{ steps.sign.outputs.image-signed }}
+        run: '[ "$SIGNED" = true ] || { echo "::error::image was not signed"; exit 1; }'
+
+      - name: Upload the SBOM
+        if: needs.changes.outputs.channel == 'stable'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-keel
+          path: sbom_out/keel/sbom.json
+          retention-days: 30
+          if-no-files-found: error
+
+  scan:
+    name: Trivy scan
+    needs: [build_final]
+    if: ${{ !cancelled() && needs.build_final.result == 'success' && needs.build_final.outputs.digest != '' }}
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+      actions: read # upload-sarif on private repositories
+      security-events: write # upload the SARIF report
+    steps:
+      # Scans the pushed digest. Findings are reported (job summary, Security
+      # tab) and never block the build: the action ignores exit-code.
+      - name: Scan the image
+        uses: projectbluefin/actions/bootc-build/scan-image@9a8faac56515bf8a528472724b3de07724c36959 # v1
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image: ${{ needs.build_final.outputs.image }}@${{ needs.build_final.outputs.digest }}
+          severity-threshold: CRITICAL
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  release:
+    name: GitHub Release
+    needs: [changes, build_final, sign]
+    if: ${{ !cancelled() && needs.sign.result == 'success' && needs.changes.outputs.channel == 'stable' }}
+    permissions:
+      contents: write
+      actions: read
+      packages: read
+    uses: ./.github/workflows/release.yml
+    with:
+      image: ${{ needs.build_final.outputs.image }}
+      digest: ${{ needs.build_final.outputs.digest }}
+      tag: ${{ needs.build_final.outputs.dated_tag }}
+      target_sha: ${{ github.sha }}
+
+  # One check that always runs, for branch protection. Skipped jobs pass.
+  build-gate:
+    name: build
+    needs: [changes, multirunner, build_final, sign, scan, release]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the results
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if grep -Eq 'failure|cancelled' <<<"$RESULTS"; then
+            echo "::error::a build job failed or was cancelled"
+            exit 1
+          fi

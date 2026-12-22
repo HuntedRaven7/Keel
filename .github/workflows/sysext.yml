@@ -1,0 +1,239 @@
+name: sysext
+
+# Sysext CI (issue #21): builds every sysext listed in scripts/ci/sysexts.json,
+# boots a VM to merge and unmerge it and to check that a SYSEXT_LEVEL mismatch is
+# refused, and publishes <name>-<level>-<arch>.raw and .sha256 to the GitHub
+# Release sysext-<level>. See docs/ci-pipeline.md, "Sysext pipeline".
+#
+# This is a skeleton. Entries whose BuildStream element is not in the checkout
+# yet are skipped, and the VM test skips until the installer (PR #26) exists.
+
+on:
+  push:
+    branches: [testing, stable]
+    paths:
+      - "elements/sysext/**"
+      - "files/sysext/**"
+      - "scripts/ci/sysext*"
+      - "scripts/ci/sysexts.json"
+      - ".github/workflows/sysext.yml"
+  pull_request:
+    branches: [testing, stable]
+    paths:
+      - "elements/sysext/**"
+      - "files/sysext/**"
+      - "scripts/ci/sysext*"
+      - "scripts/ci/sysexts.json"
+      - ".github/workflows/sysext.yml"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Build one sysext only (for example keel-docker)
+        type: string
+        default: ""
+      publish:
+        description: Publish to GitHub Releases (testing and stable branches only)
+        type: boolean
+        default: false
+
+permissions: {}
+
+env:
+  # Keep equal to bst2_image in the Justfile (scripts/ci/check-pins.sh checks it).
+  BST2_IMAGE: registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2@sha256:ca6001c4fb10ddab1a6d48d50f781e09bcf9525321338ab2935962dd4f5196cc
+
+concurrency:
+  group: sysext-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  matrix:
+    name: Plan
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      vm_matrix: ${{ steps.plan.outputs.vm_matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Plan
+        id: plan
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -euo pipefail
+          args=()
+          [ -z "$ONLY" ] || args+=(--only "$ONLY")
+          scripts/ci/sysext-matrix.sh "${args[@]}" | tee -a "$GITHUB_OUTPUT"
+          if grep -q '^count=0$' "$GITHUB_OUTPUT"; then
+            echo "::notice title=No sysext to build::no element in scripts/ci/sysexts.json exists in this checkout yet"
+          fi
+
+  build:
+    name: Build ${{ matrix.name }} (${{ matrix.arch }})
+    needs: matrix
+    if: needs.matrix.outputs.count != '0'
+    runs-on: ${{ matrix.arch == 'aarch64' && (vars.KEEL_RUNNER_ARM || 'ubuntu-26.04-arm') || (vars.KEEL_RUNNER || 'ubuntu-26.04') }}
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
+    steps:
+      - name: Set up the runner
+        uses: projectbluefin/actions/bootc-build/setup-runner@9a8faac56515bf8a528472724b3de07724c36959 # v1
+        with:
+          update-podman: true
+          install-tools: '["just"]'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install squashfs-tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq squashfs-tools
+
+      - run: podman pull "$BST2_IMAGE"
+
+      - name: Build the element
+        env:
+          BST_FLAGS: --no-interactive --config /src/buildstream-ci.conf
+          ELEMENT: ${{ matrix.element }}
+        run: |
+          set -euo pipefail
+          just bst build "$ELEMENT"
+          rm -rf .sysext-out
+          just bst artifact checkout "$ELEMENT" --directory /src/.sysext-out
+
+      - name: Pack
+        id: pack
+        env:
+          NAME: ${{ matrix.name }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          # Files in the checkout belong to the container's root user.
+          sudo scripts/ci/sysext-pack.sh "$NAME" "$ARCH" .sysext-out dist | tee -a "$GITHUB_OUTPUT"
+          sudo chown -R "$USER" dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sysext-${{ matrix.name }}-${{ matrix.arch }}
+          path: dist/
+          retention-days: 14
+          if-no-files-found: error
+
+  # Boots the Keel image of the branch in QEMU/KVM, so x86_64 only.
+  vm-test:
+    name: VM test ${{ matrix.name }}
+    needs: [matrix, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.matrix.outputs.vm_matrix != '{"include":[]}' }}
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.vm_matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sysext-${{ matrix.name }}-${{ matrix.arch }}
+          path: dist
+
+      - name: Is the installer here?
+        id: check
+        run: |
+          scripts/ci/smoke-vm.sh check | tee -a "$GITHUB_OUTPUT"
+          if grep -q '^available=false' "$GITHUB_OUTPUT"; then
+            echo "::notice title=VM test skipped::$(sed -n 's/^reason=//p' "$GITHUB_OUTPUT")"
+          fi
+
+      - name: Install QEMU
+        if: steps.check.outputs.available == 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends openssh-client qemu-system-x86 qemu-utils
+
+      - name: Enable KVM access
+        if: steps.check.outputs.available == 'true'
+        run: |
+          test -e /dev/kvm || { echo "::error::/dev/kvm is unavailable on this runner"; exit 1; }
+          sudo chown "$USER" /dev/kvm
+          sudo chmod u+rw /dev/kvm
+
+      - name: Log in to GHCR (root podman, for the installer)
+        if: steps.check.outputs.available == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Merge, unmerge and refuse a mismatch
+        if: steps.check.outputs.available == 'true'
+        env:
+          NAME: ${{ matrix.name }}
+          # The host image of the branch under test: testing for pull requests
+          # into testing, stable for stable, testing otherwise.
+          CHANNEL: ${{ github.base_ref || github.ref_name }}
+          KEEL_SYSEXT_TEST_REQUIRED: "1"
+        run: |
+          set -euo pipefail
+          case "$CHANNEL" in stable) tag=stable ;; *) tag=testing ;; esac
+          raw=$(ls dist/"$NAME"-*-x86_64.raw)
+          scripts/ci/sysext-vm-test.sh "$NAME" "$raw" "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/keel:${tag}"
+
+  publish:
+    name: Publish to GitHub Releases
+    needs: [matrix, build, vm-test]
+    # Pushes to stable, or a manual run on testing or stable with publish ticked.
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' && needs.vm-test.result == 'success' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/stable') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish &&
+      (github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/testing'))) }}
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the sysext-<level> release and upload to it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Never publish what the VM did not boot. The VM test skips while the
+      # installer is missing, so refuse then, unless the owner opted out.
+      - name: Require a real VM test
+        env:
+          UNTESTED_OK: ${{ vars.KEEL_SYSEXT_PUBLISH_UNTESTED }}
+        run: |
+          set -euo pipefail
+          check=$(scripts/ci/smoke-vm.sh check)
+          if grep -q '^available=true' <<<"$check"; then exit 0; fi
+          if [ "$UNTESTED_OK" = true ]; then
+            echo "::warning::publishing sysexts that no VM booted (KEEL_SYSEXT_PUBLISH_UNTESTED=true)"
+          else
+            echo "::error::the VM test cannot run here (installer missing), so nothing is published. Set the variable KEEL_SYSEXT_PUBLISH_UNTESTED to true to override."
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: sysext-*
+          merge-multiple: true
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/ci/sysext-publish.sh dist

@@ -1,0 +1,124 @@
+name: release
+
+# Creates the GitHub Release for a stable image: SBOM diff against the previous
+# release, supply-chain notes and verification commands (create-release from
+# projectbluefin/actions). build.yml calls it after every signed stable push.
+# To redo one by hand, dispatch it with the dated stable tag and the run id of
+# the build that made it (the SBOM is that run's `sbom-keel` artifact).
+#
+# generate-release-notes (git-cliff) is not used: it needs a v1.2.3 style tag
+# and a cliff.toml, and the stable tags here are stable-YYYYMMDD(.N).
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Image without tag, for example ghcr.io/huntedraven7/keel
+        type: string
+        required: true
+      digest:
+        description: Digest of the stable image (sha256:...)
+        type: string
+        required: true
+      tag:
+        description: Dated stable tag, which is also the release tag (stable-YYYYMMDD or stable-YYYYMMDD.N)
+        type: string
+        required: true
+      target_sha:
+        description: Commit the image was built from
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Dated stable tag to release (stable-YYYYMMDD or stable-YYYYMMDD.N)
+        type: string
+        required: true
+      run_id:
+        description: Id of the build.yml run that pushed that tag (it holds the sbom-keel artifact)
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the release and its tag
+      actions: read # download the SBOM of another run
+      packages: read # resolve the digest of a tag
+    steps:
+      - name: Resolve the image
+        id: image
+        env:
+          IMAGE_IN: ${{ inputs.image }}
+          DIGEST_IN: ${{ inputs.digest }}
+          SHA_IN: ${{ inputs.target_sha }}
+          TAG: ${{ inputs.tag }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^stable-[0-9]{8}(\.[0-9]+)?$ ]] || { echo "::error::tag must be stable-YYYYMMDD or stable-YYYYMMDD.N"; exit 1; }
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          image=${IMAGE_IN:-ghcr.io/${owner}/keel}
+          digest=$DIGEST_IN
+          sha=$SHA_IN
+          if [[ -z $digest || -z $sha ]]; then
+            command -v skopeo >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq skopeo; }
+            raw=$(skopeo inspect --creds "${GITHUB_ACTOR}:${GITHUB_TOKEN}" "docker://${image}:${TAG}")
+            digest=$(jq -r '.Digest' <<<"$raw")
+            sha=$(jq -r '.Labels["org.opencontainers.image.revision"] // empty' <<<"$raw")
+          fi
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for ${image}:${TAG}"; exit 1; }
+          [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "::error::image has no revision label"; exit 1; }
+          {
+            echo "image=${image}"
+            echo "digest=${digest}"
+            echo "sha=${sha}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download the SBOM (this run)
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sbom-keel
+          path: sbom
+
+      - name: Download the SBOM (earlier run)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sbom-keel
+          path: sbom
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create the release
+        uses: projectbluefin/actions/bootc-build/create-release@9a8faac56515bf8a528472724b3de07724c36959 # v1
+        with:
+          sbom-path: sbom/sbom.json
+          sbom-filename: keel.spdx.json
+          tag: ${{ inputs.tag }}
+          target-sha: ${{ steps.image.outputs.sha }}
+          title: Keel ${{ inputs.tag }}
+          image: ${{ steps.image.outputs.image }}
+          digest: ${{ steps.image.outputs.digest }}
+          repo: ${{ github.repository }}
+          project-name: Keel
+          badge-label: Stable
+          docs-url: https://github.com/HuntedRaven7/Keel/tree/stable/docs
+          notable-packages: >-
+            [
+              {"sbom_name": "linux", "label": "Kernel"},
+              {"sbom_name": "systemd", "label": "systemd"},
+              {"sbom_name": "bootc", "label": "bootc"},
+              {"sbom_name": "podman", "label": "Podman"}
+            ]
+          cert-identity-regexp: ^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/(testing|stable)$
+          github-token: ${{ secrets.GITHUB_TOKEN }}

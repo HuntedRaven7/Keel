@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Decide what build.yml does for this event.
+# Licensed under Apache-2.0 (see repository LICENSE).
+#
+# Environment: EVENT_NAME, REF_NAME (branch; head branch for pull requests),
+#   BASE_SHA, HEAD_SHA, PUSH_IMAGE (workflow_dispatch input, default true).
+# Needs a checkout with enough history to diff BASE_SHA..HEAD_SHA.
+#
+# Output (KEY=VALUE, fit for $GITHUB_OUTPUT):
+#   build=true|false    run the BuildStream build and the image jobs
+#   push=true|false     push the image to GHCR and sign it
+#   channel=testing|stable|   the tag channel; empty when nothing is pushed
+#
+# Rules:
+#   pull_request                      build when a build input changed, never push
+#   push to testing                   build when a build input changed, push
+#   push to stable                    always build (stable must carry its own image), push
+#   workflow_dispatch on testing or stable   always build, push unless PUSH_IMAGE=false
+#   workflow_dispatch elsewhere       always build, never push
+set -euo pipefail
+
+event=${EVENT_NAME:?}
+ref=${REF_NAME:?}
+base=${BASE_SHA:-}
+head=${HEAD_SHA:-HEAD}
+
+# Paths that change the image (build inputs). Documentation does not.
+inputs_re='^(elements/|files/|installer/|include/|project\.conf$|Justfile$|Containerfile$|buildstream-ci\.conf$|scripts/ci/tags\.sh$|\.github/workflows/build\.yml$)'
+
+channel=""
+case $ref in testing | stable) channel=$ref ;; esac
+
+build=true
+case $event in
+    pull_request | push)
+        if [[ $event == push && $ref == stable ]]; then
+            build=true
+        elif [[ -z $base || $base =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "changed.sh: no usable base commit; building" >&2
+        elif names=$(git diff --name-only "$base" "$head") && grep -Eq "$inputs_re" <<<"$names"; then
+            build=true
+        else
+            build=false
+        fi
+        ;;
+    workflow_dispatch) build=true ;;
+    *) echo "changed.sh: unexpected event $event" >&2; exit 2 ;;
+esac
+
+push=false
+case $event in
+    push) [[ -n $channel ]] && push=true ;;
+    workflow_dispatch) [[ -n $channel && ${PUSH_IMAGE:-true} != false ]] && push=true ;;
+esac
+[[ $push == true ]] || channel=""
+
+echo "build=$build"
+echo "push=$push"
+echo "channel=$channel"
