@@ -17,7 +17,7 @@ export bst2_image := env("BST2_IMAGE", "registry.gitlab.com/freedesktop-sdk/infr
 
 # tuna-os/bst-ci, for chunkify.sh. Keep it equal to the multirunner-build.yml
 # pin in the CI workflow (#4). Renovate or `git ls-remote` can move it.
-bst_ci_commit := "259a0db34ce2eb83c7dc692ed27a0d0a5cdc3665"
+bst_ci_commit := "2daee3ba91e6bbbd274fe3ceaeb028011b9d8e14"
 
 # OCI labels that CI sets
 export OCI_IMAGE_CREATED := env("OCI_IMAGE_CREATED", "")

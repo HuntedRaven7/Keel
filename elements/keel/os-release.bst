@@ -45,7 +45,7 @@ environment:
   VENDOR_NAME: "%{keel-image-vendor}"
   VENDOR_URL: "%{keel-image-url}"
   HOME_URL: "%{keel-image-url}"
-  DOCUMENTATION_URL: "%{keel-image-url}/tree/main/docs"
+  DOCUMENTATION_URL: "%{keel-image-url}/tree/testing/docs"
   SUPPORT_URL: "%{keel-image-url}/issues"
   BUG_SUPPORT_URL: "%{keel-image-url}/issues"
   CODE_NAME: "Keel"

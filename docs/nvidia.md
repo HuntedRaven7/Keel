@@ -284,52 +284,66 @@ ship it.
 
 ## How CI builds the image
 
-Handoff for the CI PR (#4). This PR changes no workflow.
+`.github/workflows/build-nvidia.yml` is the CI lane for `oci/keel-nvidia.bst`
+(image `ghcr.io/huntedraven7/keel-nvidia`, x86_64 only). It uses the same
+BuildStream project, `just` recipes, keyless cosign signing, SBOM and provenance
+flow as the plain image's `build.yml`, with these differences:
 
-- **Target:** `oci/keel-nvidia.bst`. **Image:** `ghcr.io/huntedraven7/keel-nvidia`. **Architecture:** x86_64 only.
-  Matrix entry next to the base image: `bst_target: oci/keel-nvidia.bst`, `image_name: keel-nvidia`.
-  `just build-nvidia` and `just export-nvidia` set `BST_TARGET` and `BUILD_IMAGE_NAME` and call
-  `just build` and `just export`. Tags, cosign signing and testing-to-stable promotion are the base image's.
-- **Option:** every `bst` call for this target (build, show, artifact checkout) needs
-  `--option image_variant keel-nvidia`, as a global flag before the subcommand:
+- **Triggers:** a push to `testing` or `stable` touching NVIDIA/base files
+  (`elements/nvidia/**`, `elements/oci/**`, `elements/keel/**`, `files/nvidia/**`,
+  `include/**`, `Containerfile`, `Justfile`, `project.conf`,
+  `buildstream-ci.conf`, the workflow itself), or `workflow_dispatch` with
+  `push_image` (default true).
+- **Target and option:** `oci/keel-nvidia.bst` built with
   `BST_FLAGS="--no-interactive --config /src/buildstream-ci.conf --option image_variant keel-nvidia"`.
-  `just build-nvidia` adds it to `BST_FLAGS` (or to `--no-interactive` when unset). Without it the build fails.
-- **Order:** build the plain image's graph first. The NVIDIA image shares Dakota's elements and Keel's
-  packages with it. Its `keel/os-release.bst`, the stacks that stage it, Dakota's initramfs and boot layer and
-  `oci/keel-base.bst` have a different key (see "Identity"), so they build again for this target.
-- **Signing pass:** `nvidia/signed-modules.bst` and everything that depends on it (`nvidia/overlay.bst`,
-  `oci/chunkah/keel-nvidia.bst`, `oci/keel-nvidia.bst`) must build in a local pass, as Dakota does:
-  1. Pull everything else from the caches. Write the secret with `umask 077` to
-     `files/nvidia/signing/private/keel-nvidia-signing.key`.
-  2. Build with `BST_FLAGS="--no-interactive --config /src/buildstream-ci.conf"`. That file sets
-     `push: false` on every remote and `cache-buildtrees: never`.
-  3. No remote execution, and no `bst-ci` multirunner job for this target: a pushed source, a cached
-     buildtree of a failed build or a remote execution input would upload the private key to a CAS.
-  4. Delete the key file when the step ends.
-  The signed element has its own cache key, so the signing pass rebuilds only the signing, the overlay
-  and the assembly, which take minutes. Build `oci/keel-base.bst` with the option in the normal pass.
-- **Smoke test:** a VM boot test cannot load the NVIDIA modules without a GPU. Check the image instead:
-  `bootc container lint`, `modinfo -F signer` on `/usr/lib/modules/*/kernel/drivers/video/nvidia.ko.zst`
-  equals the certificate's common name, `/usr/lib/bootc/kargs.d/10-nvidia.toml` exists, and
-  `nvidia-ctk --version` runs in the image, and `/usr/lib/os-release` has `ID=keel`, `IMAGE_ID=keel-nvidia` and the
-  same `SYSEXT_LEVEL` as the plain image. CI has no GPU runner, so it stays static (issue #37). A GPU runner test
-  is a separate decision.
+  `just build-nvidia` and `just export-nvidia` set the option locally;
+  `oci/keel.bst` now refuses `--option image_variant keel-nvidia`, and
+  `oci/keel-nvidia.bst` refuses to build without it.
+- **Tags:** `ghcr.io/<owner>/keel-nvidia:testing` and `:testing-YYYYMMDD(.N)`
+  on `testing`, or `:stable` and `:stable-YYYYMMDD(.N)` on `stable` (the next
+  unused `.N` suffix). Pushing uses `bootc-build/push-image`; signing uses
+  `bootc-build/sign-and-publish` with identity
+  `^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build-nvidia\.yml@refs/heads/(testing|stable)$`,
+  followed by `cosign verify` and `gh attestation verify`.
+- **Local signing pass:** `nvidia/signed-modules.bst` and everything that depends
+  on it (`nvidia/overlay.bst`, `oci/chunkah/keel-nvidia.bst`,
+  `oci/keel-nvidia.bst`) build in the same job as the key, as Dakota does:
+  1. The secret `KEEL_NVIDIA_SIGNING_KEY` is written with `umask 077` to
+     `files/nvidia/signing/private/keel-nvidia-signing.key` (mode 0600), and
+     shredded at the end of the job (`if: always()`).
+  2. Build with `BST_FLAGS="--no-interactive --config /src/buildstream-ci.conf --option image_variant keel-nvidia"`
+     (or `just build-nvidia`). `buildstream-ci.conf` sets `push: false` on every
+     remote and `cache-buildtrees: never`.
+  3. No remote execution, and no `bst-ci` multirunner job for this target: a
+     pushed source, a cached buildtree of a failed build or a remote execution
+     input would upload the private key to a CAS.
+  4. Export (`just export`), rechunk (`just chunkify`) and lint (`just lint`)
+     follow in the same job; the key is deleted afterwards.
+- **Static smoke checks** (no GPU runner): `bootc container lint`,
+  `nvidia-ctk --version`, `modinfo -F signer` on
+  `/usr/lib/modules/*/kernel/drivers/video/nvidia.ko.zst` equals the committed
+  certificate's CN, `/usr/lib/bootc/kargs.d/10-nvidia.toml` exists, and
+  `/usr/lib/os-release` has `ID=keel`, `IMAGE_ID=keel-nvidia` and the
+  `SYSEXT_LEVEL` of `include/keel.yml`. CI has no GPU runner, so it stays static
+  (issue #37); a GPU runner test is a separate decision.
 - **Manual GPU checks** before a release, on a machine with a Turing or newer GPU, with Secure Boot off and on
   (on: after `ujust nvidia-mok`, and only with a kernel that boots, see #32): `lsmod | grep nvidia`,
   `nvidia-smi`, `nvidia-ctk cdi list`, `podman run --rm --device nvidia.com/gpu=all ubuntu nvidia-smi -L`,
   `modinfo -F signer nvidia`, `mokutil --test-key /usr/share/keel/secure-boot/keel-nvidia-signing.der`,
   `bootc upgrade --check`.
-- **Not touched here:** `.github/workflows` and `files/just`. The CI PR (#4) adds the matrix entry and the
-  option above.
-- **Before the first publish:** commit `keel-nvidia-signing.crt` and create the secret (see "One-time key setup").
+- **Owner prerequisites before the first run:** run `files/nvidia/signing/keygen.sh`,
+  commit `files/nvidia/signing/keel-nvidia-signing.crt` with `git add -f`, and
+  create the secret (see "One-time key setup"):
+  `gh secret set KEEL_NVIDIA_SIGNING_KEY < files/nvidia/signing/private/keel-nvidia-signing.key`.
+  Set `KEEL_RUNNER` if the default `ubuntu-26.04` label does not resolve, and
+  make the GHCR package `keel-nvidia` public after the first push, as for `keel`.
+  The workflow fails early with a clear message when the secret or the committed
+  certificate is missing; no key or certificate is committed to the repository.
 
 ## Known gaps
 
 - **Secure Boot of the kernel**: Keel's kernel is unsigned, see "Not solved here: the kernel itself" (#32).
 - **Signing key setup, rotation and GPU smoke tests** are tracked in #37.
-- **The plain target with the NVIDIA option.** `oci/keel.bst` does not check `image_variant`. Building it with
-  `--option image_variant keel-nvidia` gives a plain image that says `keel-nvidia`. Use the option only for
-  `oci/keel-nvidia.bst`.
 - **Plymouth and simpledrm.** Dakota's kargs add `plymouth.use-simpledrm=1`. Keel has no Plymouth, so they are left out.
 
 ## What was and was not validated

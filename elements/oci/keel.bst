@@ -38,6 +38,13 @@ variables:
 
 config:
   commands:
+    # Do not build the plain image with the NVIDIA variant's identity.
+    - |
+      if [ "%{image-variant}" != keel ]; then
+        echo "FATAL: oci/keel.bst is the plain image; build the NVIDIA image with oci/keel-nvidia.bst and --option image_variant keel-nvidia (just build-nvidia)" >&2
+        exit 1
+      fi
+
     - |
       python3 /append-tool/oci-append-tool/oci_append_layer.py \
         --base /base --upper /boot-layer --output "%{install-root}" \
