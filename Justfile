@@ -17,8 +17,10 @@ export bst2_image := env("BST2_IMAGE", "registry.gitlab.com/freedesktop-sdk/infr
 
 # tuna-os/bst-ci, for chunkify.sh. Keep it equal to the multirunner-build.yml
 # pin in the CI workflow (#4). Renovate or `git ls-remote` can move it.
-bst_ci_commit := "259a0db34ce2eb83c7dc692ed27a0d0a5cdc3665"
+bst_ci_commit := "2daee3ba91e6bbbd274fe3ceaeb028011b9d8e14"
 
+# EXPORT_DROP_BST_CACHE=1 drops the BuildStream cache during `just export`
+# before the squash (CI runners do not have room for both).
 # OCI labels that CI sets
 export OCI_IMAGE_CREATED := env("OCI_IMAGE_CREATED", "")
 export OCI_IMAGE_REVISION := env("OCI_IMAGE_REVISION", "")
@@ -124,7 +126,7 @@ export: dakota-tools
     cp --no-dereference "$SIDECAR" .build-ownership-source/ownership-final.json
     if [ "${EXPORT_DROP_BST_CACHE:-}" = "1" ]; then
         # CI: the squash below does not fit on the runner beside the cache.
-        sudo rm -rf "${HOME}/.cache/buildstream"
+        $SUDO_CMD rm -rf "${HOME}/.cache/buildstream"
     fi
 
     IMAGE_ID=$($SUDO_CMD podman pull -q oci:.build-out)
