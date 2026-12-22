@@ -10,7 +10,7 @@ nvidia_mok_key := "/usr/share/keel/secure-boot/keel-nvidia-signing.der"
 nvidia-mok $cert=nvidia_mok_key:
     #!/usr/bin/env bash
     set -euo pipefail
-    exec "{{ keel_lib }}/keel-nvidia-mok.sh" "${cert}"
+    exec "{{ keel_lib }}/keel-nvidia-mok.sh" "{{ nvidia_mok_key }}" "${cert}"
 
 # Fetch Homebrew into /home/linuxbrew on demand
 [group('Keel')]

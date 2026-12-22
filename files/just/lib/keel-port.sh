@@ -37,9 +37,26 @@ fi
 restore() {
     if [[ -n "${backup}" ]]; then
         mv -f -- "${backup}" "${file}"
+        backup=""
     else
         rm -f -- "${file}"
     fi
+}
+
+reload_unit() {
+    if ! systemctl reload-or-restart "${unit}"; then
+        restore
+        die "could not reload ${unit}; reverted"
+    fi
+}
+
+cleanup_backups() {
+    local b
+    [[ -z "${backup}" ]] || { rm -f -- "${backup}"; backup=""; }
+    for b in "${dir}"/.keel-backup-*; do
+        [[ -e "${b}" ]] || continue
+        rm -f -- "${b}"
+    done
 }
 
 if [[ "${action}" == open ]]; then
@@ -55,16 +72,19 @@ if [[ "${action}" == open ]]; then
         restore
         die "nftables rejected the new rule; reverted"
     fi
-    [[ -z "${backup}" ]] || rm -f -- "${backup}"
-    systemctl reload-or-restart "${unit}"
+    reload_unit
+    cleanup_backups
     info "opened ${proto}/${port}"
 else
     if [[ -e "${file}" ]]; then
+        backup="$(mktemp "${dir}/.keel-backup-XXXXXX")"
+        cp -p -- "${file}" "${backup}"
         rm -f -- "${file}"
         info "removed ${file#"${KEEL_ROOT}"}"
     else
         info "${proto}/${port} was not opened by ujust; nothing to remove"
     fi
-    systemctl reload-or-restart "${unit}"
+    reload_unit
+    cleanup_backups
     info "closed ${proto}/${port}"
 fi

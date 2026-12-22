@@ -185,6 +185,30 @@ printf 'include "/etc/nftables.d/*.nft"\n' >"${ROOT}/usr/lib/keel/nftables.nft"
 run port -- open-port 9999
 [[ "${RC}" -ne 0 && ! -e "${ROOT}/etc/nftables.d/keel-port-tcp-9999.nft" ]] && ok "nft rejection reverts" || bad "nft rejection reverts" "${OUT}"
 printf '#!/bin/sh\necho "nft $*" >>"$STUB_LOG"\n' >"${BIN}/nft"
+# reload failure: restore the previous rule (or remove the new file)
+cat >"${BIN}/systemctl" <<'S'
+#!/bin/sh
+echo "systemctl $*" >>"$STUB_LOG"
+[ "${STUB_RELOAD_FAIL:-}" = 1 ] && exit 1
+exit 0
+S
+run port STUB_RELOAD_FAIL=1 -- open-port 9998
+expect_rc 1 "open-port reload failure fails"
+expect_out "could not reload keel-nftables.service; reverted" "open-port reload failure message"
+[[ ! -e "${ROOT}/etc/nftables.d/keel-port-tcp-9998.nft" ]] && ok "open-port reload failure removes new file" || bad "open-port reload failure removes new file"
+printf 'custom existing rule\n' >"${ROOT}/etc/nftables.d/keel-port-tcp-8080.nft"
+run port STUB_RELOAD_FAIL=1 -- open-port 8080
+expect_rc 1 "open-port overwrite reload failure fails"
+[[ "$(cat "${ROOT}/etc/nftables.d/keel-port-tcp-8080.nft")" == "custom existing rule" ]] && ok "open-port reload failure restores previous file" || bad "open-port reload failure restores previous file"
+run port STUB_RELOAD_FAIL=1 -- close-port 8080
+expect_rc 1 "close-port reload failure fails"
+expect_out "could not reload keel-nftables.service; reverted" "close-port reload failure message"
+[[ "$(cat "${ROOT}/etc/nftables.d/keel-port-tcp-8080.nft")" == "custom existing rule" ]] && ok "close-port reload failure restores removed file" || bad "close-port reload failure restores removed file"
+: >"${ROOT}/etc/nftables.d/.keel-backup-stale"
+run port -- close-port 8080
+expect_rc 0 "close-port succeeds after reload failure"
+[[ -z "$(find "${ROOT}/etc/nftables.d" -name '.keel-backup-*' -print -quit)" ]] && ok "no leftover .keel-backup-* files on success" || bad "no leftover .keel-backup-* files on success"
+printf '#!/bin/sh\necho "systemctl $*" >>"$STUB_LOG"\nexit 0\n' >"${BIN}/systemctl"
 
 # Generated port files must load with the real nft against the #24 ruleset.
 # Needs unprivileged user+net+mount namespaces and overlayfs; skipped otherwise.
@@ -237,6 +261,14 @@ serve_sysext keel-docker
 echo tampered >"${SERVE}/keel-docker-${LEVEL}-${ARCH}.raw"
 run bad -- docker
 [[ "${RC}" -ne 0 && "${OUT}" == *"sha256 mismatch"* && ! -e "${ROOT}/var/lib/extensions/keel-docker.raw" ]] && ok "sha256 mismatch refused" || bad "sha256 mismatch refused" "${OUT}"
+new_env wrongsum
+serve_sysext keel-docker
+(cd "${SERVE}" && sha256sum "keel-docker-${LEVEL}-${ARCH}.raw" |
+    sed "s/  keel-docker-${LEVEL}-${ARCH}.raw$/  keel-tailscale-${LEVEL}-${ARCH}.raw/" \
+    >"keel-docker-${LEVEL}-${ARCH}.raw.sha256")
+run wrongsum -- docker
+[[ "${RC}" -ne 0 && "${OUT}" == *"names 'keel-tailscale-${LEVEL}-${ARCH}.raw'"* && ! -e "${ROOT}/var/lib/extensions/keel-docker.raw" ]] &&
+    ok "checksum for another asset refused" || bad "checksum for another asset refused" "${OUT}"
 new_env lvl
 serve_sysext keel-docker
 printf 'ID=_any\nSYSEXT_LEVEL=25.01\n' >"${STUB_EXT_RELEASE}"
@@ -268,6 +300,13 @@ run k8s -- kubernetes kubeadm
 [[ "${RC}" -ne 0 && "${OUT}" == *"do not coexist"* ]] && ok "kubeadm refused while k3s installed" || bad "kubeadm refused while k3s installed" "${OUT}"
 run k8s -- kubernetes-remove k3s
 expect_rc 0 "k3s remove"
+serve_sysext keel-k3s
+run k8s -- kubernetes k3s
+serve_sysext keel-docker
+run k8s -- docker
+expect_rc 0 "docker install while k3s installed"
+expect_out "DISCLAIMER: a Kubernetes sysext is installed" "docker coexistence disclaimer printed"
+run k8s -- kubernetes-remove k3s
 serve_sysext keel-docker
 run k8s -- docker
 run k8s -- kubernetes kubeadm
@@ -310,6 +349,16 @@ expect_rc 0 "nvidia-mok uses the default key path"
 expect_log "mokutil --import ${ROOT}/usr/share/keel/secure-boot/keel-nvidia-signing.der" "default key path imported"
 run mok -- nvidia-mok /etc/pki/missing.der
 expect_rc 1 "nvidia-mok missing cert"
+[[ "${OUT}" == *"certificate not found"* && "${OUT}" != *"This is not the NVIDIA image"* ]] &&
+    ok "missing custom cert does not print non-NVIDIA message" || bad "missing custom cert does not print non-NVIDIA message" "${OUT}"
+# Default cert path is defined once (in the Justfile) and passed explicitly.
+[[ "$(grep -c 'usr/share/keel/secure-boot/keel-nvidia-signing.der' "${HERE}/../../files/just/60-keel-system.just")" -eq 1 ]] &&
+    ok "nvidia_mok_key defined once in Justfile" || bad "nvidia_mok_key defined once in Justfile"
+! grep -q 'usr/share/keel/secure-boot/keel-nvidia-signing.der' "${HERE}/../../files/just/lib/keel-nvidia-mok.sh" &&
+    ok "script does not duplicate default cert path" || bad "script does not duplicate default cert path"
+OUT="$(env PATH="${BIN}:${PATH}" KEEL_ROOT="${ROOT}" KEEL_EUID=0 "${HERE}/../../files/just/lib/keel-nvidia-mok.sh" 2>&1)"
+RC=$?
+[[ "${RC}" -ne 0 && "${OUT}" == *"usage:"* ]] && ok "nvidia-mok script requires arguments" || bad "nvidia-mok script requires arguments" "${OUT}"
 mkdir -p "${ROOT}/etc/pki"
 echo x >"${ROOT}/etc/pki/k.der"
 run mok -- nvidia-mok /etc/pki/k.der

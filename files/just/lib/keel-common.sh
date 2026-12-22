@@ -133,7 +133,7 @@ pre_install() {
                 warn "swap is active; kubelet and k3s expect swap to be off."
             fi
             ;;
-        docker)
+        keel-docker)
             if [[ -e "${dir}/keel-k3s.raw" || -e "${dir}/keel-kubeadm.raw" ]]; then
                 warn "DISCLAIMER: a Kubernetes sysext is installed. Coexistence with Docker is UNTESTED."
             fi
@@ -167,7 +167,7 @@ add_user_to_docker_group() {
 }
 
 install_sysext() {
-    local name="$1" level arch base asset dir tmp expected target u
+    local name="$1" level arch base asset dir tmp expected sum_asset target u
     require_name "${name}"
     need_root
     level="$(host_level)"
@@ -187,7 +187,11 @@ install_sysext() {
     info "fetching checksum for ${asset}"
     curl_get "${base}/${asset}.sha256" "${tmp}/sum" || die "could not download ${base}/${asset}.sha256"
     expected="$(awk 'NR==1 {print tolower($1)}' "${tmp}/sum")"
+    sum_asset="$(awk 'NR==1 {print $2}' "${tmp}/sum")"
     [[ "${expected}" =~ ^[0-9a-f]{64}$ ]] || die "malformed checksum file for ${asset}"
+    # Parity with scripts/ci/sysext-publish.sh: "<hex>  <asset>", never a sum for another asset.
+    [[ "${sum_asset}" == "${asset}" ]] ||
+        die "checksum file for ${asset} names '${sum_asset}'; refusing to install"
 
     if [[ -f "${target}" && "$(file_sha256 "${target}")" == "${expected}" ]]; then
         info "${name}.raw is already up to date"
