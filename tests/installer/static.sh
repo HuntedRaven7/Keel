@@ -29,6 +29,50 @@ sys.exit(0 if ok else (print("FAIL: defaults must be xfs and ghcr.io/huntedraven
 PY
 echo "ok: config defaults"
 
+# Unit check: hash validation must reject multi-line hash files (password-hash
+# injection) and persist only the single validated line.
+hash_work=$(mktemp -d)
+trap 'rm -rf "$hash_work"' EXIT
+# Dummy SHA-512 crypt hash (not a secret).
+# shellcheck disable=SC2016
+valid_hash='$6$KeelStatic$aHQNjy/zSIsGYdUOe8Z09l5aZYLJps/pB5aeKeiYwe5vZEoAyws3I/G2qvQu9PNR/MjTOzL0.uZHI6XUNffXd1'
+printf '%s\n' "$valid_hash" >"$hash_work/one"
+# shellcheck disable=SC2016
+printf '%s\n%s\n' "$valid_hash" 'root:$6$EvilSalt$evilhash' >"$hash_work/two"
+printf 'plaintext\n' >"$hash_work/plain"
+
+if ( . installer/lib/provision.sh; keel_validate_hash_file "$hash_work/one" ); then
+    echo "ok: single-line hash accepted"
+else
+    err "single-line hash rejected"
+fi
+for bad in two plain; do
+    if ( . installer/lib/provision.sh; keel_validate_hash_file "$hash_work/$bad" ) 2>/dev/null; then
+        err "hash validation accepted $bad"
+    fi
+done
+if ( . installer/lib/provision.sh; keel_write_first_user "$hash_work/var" keel wheel "$hash_work/two" "" ) 2>/dev/null; then
+    err "keel_write_first_user accepted two-line hash file"
+fi
+if ( . installer/lib/provision.sh; keel_write_first_user "$hash_work/var" keel wheel "$hash_work/one" "" ); then
+    [[ $(<"$hash_work/var/lib/keel/first-user/password-hash") == "$valid_hash" ]] \
+        || err "written hash differs from the single validated line"
+    [[ $(stat -c %a "$hash_work/var/lib/keel/first-user/password-hash") == 600 ]] \
+        || err "password-hash is not mode 0600"
+else
+    err "keel_write_first_user rejected single-line hash file"
+fi
+echo "ok: hash validation and single-line persistence"
+
+# ISO payload wiring and mount cleanup guards.
+# shellcheck disable=SC2016
+if grep -q -- '--target-imgref "$image"' installer/bin/keel-install \
+    && grep -q '/usr/lib/keel/source-imgref' installer/bin/keel-install installer/build.sh \
+    && grep -q 'umount -R' installer/bin/keel-install installer/build.sh; then
+    echo "ok: ISO payload and recursive unmount wiring"
+else
+    err "ISO payload or recursive unmount wiring missing"
+fi
 
 # Secrets hygiene: no plaintext-password option, no xtrace, no password echo.
 # shellcheck disable=SC2016

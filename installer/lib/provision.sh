@@ -30,11 +30,14 @@ keel_validate_groups() {
     [[ "$1" =~ ^[a-z_][a-z0-9_-]*(,[a-z_][a-z0-9_-]*)*$ ]] || keel_die "invalid group list '$1'"
 }
 
-# Accepts only a crypt(3) hash ($id$salt$hash). Rejects anything else so a
-# plaintext password cannot be passed by mistake.
+# Accepts only a single-line crypt(3) hash ($id$salt$hash). Rejects anything
+# else so a plaintext password or extra lines (e.g. a passwd entry for root)
+# cannot be passed by mistake.
 keel_validate_hash_file() {
-    local f=$1 h
+    local f=$1 h n
     [[ -r "$f" ]] || keel_die "cannot read password hash file '$f'"
+    n=$(grep -cve '^[[:space:]]*$' "$f" || true)
+    [[ $n == 1 ]] || keel_die "password hash file '$f' must contain exactly one non-empty line (got $n)"
     h=$(head -n1 "$f")
     [[ "$h" =~ ^\$[0-9a-z]+(\$[^\$:[:space:]]+)?\$[^\$:[:space:]]+\$[^\$:[:space:]]+$ ]] \
         || keel_die "password hash file '$f' does not contain a crypt(3) hash (generate one with: openssl passwd -6)"
@@ -57,7 +60,10 @@ keel_write_first_user() {
     printf '%s\n' "$name" >"$d/name"
     printf '%s\n' "$groups" >"$d/groups"
     if [[ -n "$hashf" ]]; then
-        install -m 0600 "$hashf" "$d/password-hash"
+        keel_validate_hash_file "$hashf"
+        # Never copy the input file verbatim: only the validated single hash line.
+        printf '%s\n' "$(head -n1 "$hashf")" >"$d/password-hash"
+        chmod 0600 "$d/password-hash"
     fi
     if [[ -n "$keyf" ]]; then
         install -m 0600 "$keyf" "$d/authorized_keys"
