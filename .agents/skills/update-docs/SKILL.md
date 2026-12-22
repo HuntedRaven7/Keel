@@ -5,7 +5,7 @@ description: Update the docs and changelog affected by a change. Required at the
 
 # update-docs
 
-1. List what you changed: `git diff --stat origin/main`.
+1. List what you changed: `git diff --stat origin/testing`.
 2. Map each change to docs:
 
    | Change | Doc |

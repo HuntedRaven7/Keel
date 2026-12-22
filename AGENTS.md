@@ -9,14 +9,15 @@ Keel is a headless homelab server image built with bootc on the Dakota base. Goa
 ## Architecture in brief
 
 - Base: Dakota (projectbluefin/dakota), built from source with BuildStream and freedesktop-sdk elements. Headless only, x86_64 and aarch64. A Containerfile handles the rechunk and post-process stage.
-- Docker, Kubernetes, Tailscale and NetBird are systemd sysexts, kept out of the image and published to GitHub Releases. Users install them with `ujust`.
+- Docker, Kubernetes, Tailscale and NetBird are systemd sysexts (`keel-docker`, `keel-k3s`, `keel-kubeadm`, `keel-tailscale`, `keel-netbird`), kept out of the image and published to GitHub Releases. Users install them with `ujust`.
 - NVIDIA is a separate image, not a sysext.
 - Details: `docs/architecture.md`. Most of this is planned, not built yet. Docs label each item "planned" or "implemented". Keep those labels true.
 
 ## Branch model
 
 - Target model: `testing` builds `:testing` and timestamped `:testing-YYYYMMDD` tags. `stable` builds `:stable` and dated stable tags. Stable is promoted by a PR from `testing` to `stable`, never by direct push.
-- Current state: the default branch is still `main`. Renaming it to `testing` is tracked in issue #2. Until then, open PRs against `main`.
+- The default branch is `testing`. Open PRs against `testing`. `stable` only changes through a promotion PR.
+- PRs may stack on another feature branch. Then state the base branch in the PR body.
 - See `docs/promotion.md` and ADR 0004.
 
 ## Where things live
@@ -52,10 +53,11 @@ The `docs-check` workflow warns when code changes have neither. Do not rely on t
 
 ## Working rules
 
-- Use `gh` from `/home/linuxbrew/.linuxbrew/bin` (`export PATH=$PATH:/home/linuxbrew/.linuxbrew/bin`). It is already authenticated.
+- Owner decisions are recorded in ADRs. Read `docs/adr` first, and `docs/decisions-log.md` for a summary.
+- Use `gh` from `/home/linuxbrew/.linuxbrew/bin` (`export PATH=$PATH:/home/linuxbrew/.linuxbrew/bin`). It is already authenticated. `gh` is not on the default PATH, so run the export in each new shell.
 - Create or reference an issue before starting work (see the `create-issue` skill). PR bodies use `Refs #N` unless the issue owner says otherwise.
-- Open PRs. Never merge them.
-- Never rewrite shared branches: no force push, no rebase of pushed branches, no history edits on `main`, `testing` or `stable`.
+- Open PRs against `testing`. Never merge them.
+- Never rewrite shared branches: no force push, no rebase of pushed branches, no history edits on `testing` or `stable`.
 - When several agents share a clone, work in your own `git worktree` and never edit the main working tree.
 - Do not invent details for things that do not exist yet. Mark them "planned" and link the issue.
 - State what you verified and what you did not in the PR body.
