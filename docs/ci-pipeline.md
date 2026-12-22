@@ -96,7 +96,7 @@ A push to `stable` starts `build.yml`, whose `copy` job does not run BuildStream
 2. The image's `org.opencontainers.image.revision` commit must have the same tree as the stable commit.
 3. `cosign verify` (identity: `build.yml` on `testing`) and `gh attestation verify` (SLSA provenance required, SPDX SBOM attestation warns when missing) run again on the digest.
 4. `oras tag` adds `:stable` and `:stable-YYYYMMDD(.N)` to that digest. Nothing is pulled or pushed, so the digest cannot change. The job checks with `oras resolve` that both tags give the same digest, then runs `cosign verify` on the `stable` and dated tags.
-5. `release.yml` creates the GitHub Release `stable-YYYYMMDD(.N)`, with the SBOM from the `sbom-keel` artifact of the `testing` run that built the commit (kept 90 days; the job fails with a message if it expired).
+5. Before tagging, `copy` looks up the `sbom-keel` artifact of the `testing` run that built the commit (kept 90 days). If it expired or is missing, it falls back to the SPDX SBOM attached to the digest (`oras pull --artifact-type application/vnd.spdx+json`) and passes an empty `run_id` to `release.yml`, which then pulls the SBOM by digest itself.
 
 So `:stable` is the exact image that was tested. A re-run of the job after success adds the next `.N` dated tag for the same digest.
 
@@ -106,15 +106,17 @@ The promotion branch is pushed with `GITHUB_TOKEN`, so GitHub starts no workflow
 
 ## Releases
 
-`release.yml` runs after a signed stable push. It calls `bootc-build/create-release` with the SBOM of that run (`sbom-keel` artifact), the dated stable tag as release tag, and the image digest. To redo one: `gh workflow run release.yml -f tag=stable-20260514 -f run_id=<build run id>`. `generate-release-notes` (git-cliff) is not used: it accepts only `v1.2.3` tags and needs a `cliff.toml`.
+`release.yml` runs after a signed stable push. It creates the release directly with `gh release create`, attaching `keel.spdx.json` from the `sbom-keel` artifact of the `testing` run that built the digest (or pulling the attached SPDX SBOM by digest when `run_id` is empty). To redo one: `gh workflow run release.yml -f tag=stable-20260514 -f run_id=<build run id>` (omit `-f run_id` to use the SBOM attached to the image). `generate-release-notes` (git-cliff) is not used: it accepts only `v1.2.3` tags and needs a `cliff.toml`.
 
-`create-release` diffs against the previous release it finds. Sysext releases (`sysext-<level>`) are created with `--latest=false`, and have no SBOM asset, so the diff step logs a warning and skips when it meets one.
+The previous tag for the release notes is filtered to `stable-*` explicitly. `bootc-build/create-release` is not used because it takes the newest release unconditionally, which would be a `sysext-<level>` release (created with `--latest=false`, no SBOM asset).
 
 ## Sysext pipeline (#21)
 
 `scripts/ci/sysexts.json` lists the sysexts: `keel-docker`, `keel-tailscale`, `keel-netbird` (elements in PR #29) and `keel-k3s`, `keel-kubeadm` (PR #28, renamed there from `k3s.bst` and `kubernetes.bst`). The element of each is `elements/sysext/<name>.bst`. An entry whose element file is missing is skipped, so this workflow can merge first.
 
-Element contract (open item: PR #29's elements set `extension: docker`, `tailscale`, `netbird`, so they write `extension-release.docker`; this pipeline and `ujust` (PR #25) need `extension-release.keel-docker` and so on, and `sysext-pack.sh` refuses the other name. The elements need `extension: keel-<name>`): `bst artifact checkout` yields either one `*.raw` image or a root file system. Both need `usr/lib/extension-release.d/extension-release.<name>` with `SYSEXT_LEVEL` (and `ARCHITECTURE`, when present, equal to the job's arch). A root file system is packed as squashfs with zstd and files owned by root.
+**Prerequisite:** PR #29 must land before `sysext.yml` can pack a root tree. `scripts/ci/sysext-pack.sh` calls `scripts/sysext/build.sh --tree <dir> --arch <arch> --output <out> <name>` and validates with `scripts/sysext/verify.sh`; when those files are missing it refuses with an explicit error instead of falling back to a plain squashfs. The `build` job installs `erofs-utils`, `systemd-repart`, `systemd-container`, `cryptsetup-bin` and `fdisk`, and exports `SYSEXT_LEVEL: '26.08'` so the level-skew guard is active.
+
+Element contract: `bst artifact checkout` yields either one `*.raw` image or a root file system. Both need `usr/lib/extension-release.d/extension-release.<name>` with `SYSEXT_LEVEL` (and `ARCHITECTURE`, when present, equal to the job's arch); the `keel-` prefix in the name comes from the elements (`extension: keel-<name>` in PR #29). A root file system is packed by `scripts/sysext/build.sh` into a deterministic GPT + EROFS + dm-verity DDI (`<name>-<level>-<arch>.raw` and `.raw.sha256`); a ready `.raw` is validated with `scripts/sysext/verify.sh` when it is present and used as is.
 
 | Job | What |
 |---|---|
@@ -125,9 +127,9 @@ Element contract (open item: PR #29's elements set `extension: docker`, `tailsca
 
 This matches the layout that PR #25 assumes: tag `sysext-<level>`, asset `<name>-<level>-<arch>.raw`, checksum file `<asset>.sha256`.
 
-Publishing happens on a push to `stable` that touched the sysext paths, or on a dispatch with `publish` ticked on `testing` (the escape hatch) or `stable`. Pull requests and pushes to `testing` build and test only. On a push to `stable` the VM test boots the promoted digest, not `:stable`, which `build.yml` may not have tagged yet. Assets are `<name>-<level>-<arch>.raw` and `<asset>.raw.sha256` on the release `sysext-<level>` (`SYSEXT_LEVEL`, now 26.08), created with `--latest=false`. `publish` refuses while the VM test cannot run (installer missing), unless the repository variable `KEEL_SYSEXT_PUBLISH_UNTESTED` is `true`; that is a temporary opt-out until the installer lands. aarch64 sysexts are built and published but not booted: hosted arm64 runners are not assumed to offer KVM. aarch64 base image builds stay deferred (issue #35).
+Publishing happens on a push to `stable` that touched the sysext paths, or on a dispatch with `publish` ticked on `testing` (the escape hatch) or `stable`. Pull requests and pushes to `testing` build and test only. On a push to `stable` the VM test boots the promoted digest, not `:stable`, which `build.yml` may not have tagged yet. Assets are `<name>-<level>-<arch>.raw` and `<asset>.sha256` on the release `sysext-<level>` (`SYSEXT_LEVEL`, now 26.08), created with `--latest=false`. `publish` refuses while the VM test cannot run (installer missing), unless the repository variable `KEEL_SYSEXT_PUBLISH_UNTESTED` is `true`; that is a temporary opt-out until the installer lands. aarch64 sysexts are built and published but not booted: hosted arm64 runners are not assumed to offer KVM. aarch64 base image builds stay deferred (issue #35).
 
-The names match PR #25 (`keel-docker`, `keel-k3s`, `keel-kubeadm`, `keel-tailscale`, `keel-netbird`) and `scripts/sysext/build.sh`.
+The names match PR #25 (`keel-docker`, `keel-k3s`, `keel-kubeadm`, `keel-tailscale`, `keel-netbird`) and PR #29's `scripts/sysext/build.sh`.
 
 ### Installer flags in the VM tests
 
@@ -165,7 +167,7 @@ Every `uses:` is a full commit SHA with a version comment. `scripts/ci/check-pin
 
 The bst-ci pin is the one in the Justfile and in `tuna-os/bst-image-template`, so the multirunner and `chunkify.sh` come from the same commit. `check-pins.sh` fails when the three copies differ. Move all copies in one commit (the Justfile, `BST_CI_COMMIT`, the `uses:` line, this table).
 
-The pin moved from `259a0db3` to `2daee3ba` after reading the bst-ci diff. No input of `multirunner-build.yml` was renamed or removed (new optional ones: `prune_public_cached`, `core_runner_label`, `extra_final_targets`). `chunkify.sh` keeps `[options] <image_ref>` and `--project-dir` (it gained `--oci-dir`, `--output-oci`, `--compressed`, `--version-id`, `--remove`, `--label`, `--variant`), so the Justfile `chunkify` recipe is unchanged. `build_final` changed: the plan's key lists come from the `plan_artifact` output (a plan of about 1,100 elements overflows `element_keys`), and the stage archives are restored from `cache_refs` and `cache_tag` (a branch other than the default writes under `ref-<hash>`).
+The pin moved from `259a0db3` to `2daee3ba` after reading the bst-ci diff. No input of `multirunner-build.yml` was renamed or removed (new optional ones: `prune_public_cached`, `core_runner_label`, `extra_final_targets`). `chunkify.sh` keeps `[options] <image_ref>` and `--project-dir` (it gained `--oci-dir`, `--output-oci`, `--compressed`, `--version-id`, `--remove`, `--label`, `--variant`), so the Justfile `chunkify` recipe is unchanged. `build_final` changed: the plan's key lists come from the `plan_artifact` output (a plan of about 1,100 elements overflows `element_keys`), and the stage archives are restored from `cache_keys` and `cache_tag` (a branch other than the default writes under `ref-<hash>`). `cache_refs` is computed in bst-ci's planning job but not exported as a reusable-workflow output, so `build_final` reconstructs the exact chunk ref locally with `cas_transport.py ref` and `CACHE_KEY_PREFIX + cache_keys[chunk]`.
 
 Renovate is app-managed and unchanged. Its `github-actions` manager bumps the SHA pins that have a version comment, including the reusable workflow `uses:` lines. The `BST_CI_COMMIT` env value, the Justfile `bst_ci_commit` and the bst2 digests are not `uses:` lines. Bumping them needs a custom regex manager in `renovate.json`. That config is not added here; `check-pins.sh` makes a partial bump fail in CI instead.
 
@@ -220,12 +222,12 @@ These need admin rights. The default branch rename (`main` to `testing`) and the
 
 ## What is verified
 
-Static checks, run on a workstation (nothing was built there, by the owner's instruction): `actionlint` 1.7.12 passes on every workflow; `sysexts.json` parses; shellcheck passes on `scripts/ci/*.sh`; the script tests pass (tags, change detection including the stable copy rule, promotion branch rebuild, promotion digest lookup against a stub `gh`, sysext matrix and element paths, packing, publishing against a stub `gh`); `check-pins.sh` passes; every `uses:` SHA resolves through the GitHub API and every `with:` key exists in the pinned `action.yml` or reusable workflow.
+Static checks, run on a workstation (nothing was built there, by the owner's instruction): `actionlint` 1.7.12 passes on every workflow; `sysexts.json` parses; shellcheck passes on `scripts/ci/*.sh`; the script tests pass (tags, change detection including the stable copy rule, promotion branch rebuild, promotion digest lookup against a stub `gh`, sysext matrix and element paths, packing with stubs for PR #29's packer, publishing against a stub `gh`); `check-pins.sh` passes; every `uses:` SHA resolves through the GitHub API and every `with:` key exists in the pinned `action.yml` or reusable workflow.
 
-Unverified, left to CI: any workflow run. By job: `build.yml` `multirunner` and `build_final` (the new bst-ci pin, `plan_artifact` and `cache_refs` handling, `just export`, `just chunkify`, `just lint`, push), `sign` (keyless signing, attestations), `scan`, `copy` (`oras tag` with `GITHUB_TOKEN`, `gh attestation verify` flags and the SPDX predicate type, `cosign verify` on the stable tag), `release`, `promote.yml` (PR creation, the status description with the digest), `smoke-test.yml` and sysext `vm-test` (they need PR #26 and a pushed image), sysext `build` (needs the elements of PR #28 and #29), `cleanup.yml`. The pull request build jobs show most of this on PR #30 once the owner reads them.
+Unverified, left to CI: any workflow run. By job: `build.yml` `multirunner` and `build_final` (the new bst-ci pin, `plan_artifact` and reconstructed cache refs handling, `just export`, `just chunkify`, `just lint`, push), `sign` (keyless signing, attestations), `scan`, `copy` (`oras tag` with `GITHUB_TOKEN`, `gh attestation verify` flags and the SPDX predicate type, `cosign verify` on the stable tag, SBOM fallback), `release` (direct `gh release create`), `promote.yml` (PR creation, the status description with the digest), `smoke-test.yml` and sysext `vm-test` (they need PR #26 and a pushed image), sysext `build` (needs the elements of PR #28 and #29 and PR #29's `scripts/sysext/build.sh`), `cleanup.yml`. The pull request build jobs show most of this on PR #30 once the owner reads them.
 
 Known gaps:
 
 - The image is built for x86_64 only. aarch64 base builds stay deferred (issue #35). aarch64 sysexts are built without VM tests.
-- The elements of PR #29 write `extension-release.docker`, not `.keel-docker` (see the sysext element contract).
+- Sysext root-tree packing waits for PR #29 (`scripts/sysext/build.sh` and `verify.sh`).
 - The first promotion needs a gated PR. A direct push to `stable` fails the `copy` job.

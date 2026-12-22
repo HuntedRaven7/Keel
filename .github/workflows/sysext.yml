@@ -7,7 +7,9 @@ name: sysext
 #
 # Names: keel-docker, keel-k3s, keel-kubeadm, keel-tailscale, keel-netbird.
 # Entries whose BuildStream element is not in the checkout yet are skipped, and
-# the VM test skips until the installer (PR #26) exists. Publishing happens on a
+# the VM test skips until the installer (PR #26) exists. Packing a root tree
+# requires scripts/sysext/build.sh and verify.sh from PR #29 to have landed
+# first. Publishing happens on a
 # push to stable (a promotion that touched the paths below), or on a manual run
 # with publish=true on testing or stable. Pull requests and pushes to testing
 # build and test only.
@@ -17,7 +19,14 @@ on:
     branches: [testing, stable]
     paths:
       - "elements/sysext/**"
-      - "files/sysext/**"
+      - "elements/keel/os-release.bst"
+      - "files/docker/**"
+      - "files/k3s/**"
+      - "files/kubernetes/**"
+      - "files/netbird/**"
+      - "files/tailscale/**"
+      - "include/**"
+      - "scripts/ci/smoke-vm.sh"
       - "scripts/ci/sysext*"
       - "scripts/ci/sysexts.json"
       - ".github/workflows/sysext.yml"
@@ -25,7 +34,14 @@ on:
     branches: [testing, stable]
     paths:
       - "elements/sysext/**"
-      - "files/sysext/**"
+      - "elements/keel/os-release.bst"
+      - "files/docker/**"
+      - "files/k3s/**"
+      - "files/kubernetes/**"
+      - "files/netbird/**"
+      - "files/tailscale/**"
+      - "include/**"
+      - "scripts/ci/smoke-vm.sh"
       - "scripts/ci/sysext*"
       - "scripts/ci/sysexts.json"
       - ".github/workflows/sysext.yml"
@@ -100,8 +116,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install squashfs-tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq squashfs-tools
+      - name: Install sysext packing tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          # scripts/sysext/build.sh needs systemd-repart and mkfs.erofs;
+          # verify.sh needs dump.erofs, sfdisk and veritysetup, and falls
+          # back to systemd-dissect when dump.erofs is absent.
+          # systemd-repart is its own package on Ubuntu 26.04; on 24.04
+          # it comes from systemd-container or systemd-utils.
+          pkgs=(erofs-utils systemd-container cryptsetup-bin fdisk)
+          if apt-cache show systemd-repart >/dev/null 2>&1; then
+            pkgs+=(systemd-repart)
+          else
+            pkgs+=(systemd-utils)
+          fi
+          sudo apt-get install -y -qq "${pkgs[@]}"
 
       - run: podman pull "$BST2_IMAGE"
 
@@ -120,6 +150,9 @@ jobs:
         env:
           NAME: ${{ matrix.name }}
           ARCH: ${{ matrix.arch }}
+          # The host image's SYSEXT_LEVEL, 26.08. sysext-pack.sh refuses an
+          # element with a skewed level before building the image.
+          SYSEXT_LEVEL: '26.08'
         run: |
           set -euo pipefail
           # Files in the checkout belong to the container's root user.

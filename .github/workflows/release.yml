@@ -1,14 +1,18 @@
 name: release
 
-# Creates the GitHub Release for a stable image: SBOM diff against the previous
-# release, supply-chain notes and verification commands (create-release from
-# projectbluefin/actions). build.yml calls it after it copied a tested digest to
-# :stable. The SBOM is the `sbom-keel` artifact of the testing run that built
-# that digest (run_id). To redo a release by hand, dispatch it with the dated
-# stable tag and that run id.
+# Creates the GitHub Release for a stable image: supply-chain notes, the SPDX
+# SBOM asset and verification commands. build.yml calls it after it copied a
+# tested digest to :stable. The SBOM is the `sbom-keel` artifact of the testing
+# run that built that digest (run_id), or, when that artifact expired, pulled
+# from the image by digest (`oras pull --artifact-type application/vnd.spdx+json`).
+# To redo a release by hand, dispatch it with the dated stable tag and that run
+# id (or an empty run_id to use the attached SBOM).
 #
 # generate-release-notes (git-cliff) is not used: it needs a v1.2.3 style tag
 # and a cliff.toml, and the stable tags here are stable-YYYYMMDD(.N).
+# bootc-build/create-release is not used because it diffs against the newest
+# release unconditionally, which would be a sysext-<level> release; we diff
+# against the previous stable-* release explicitly instead.
 
 on:
   workflow_call:
@@ -30,9 +34,10 @@ on:
         type: string
         required: true
       run_id:
-        description: Id of the testing build.yml run that holds the sbom-keel artifact
+        description: Id of the testing build.yml run that holds the sbom-keel artifact; empty to pull the SBOM by digest
         type: string
-        required: true
+        required: false
+        default: ""
   workflow_dispatch:
     inputs:
       tag:
@@ -40,9 +45,10 @@ on:
         type: string
         required: true
       run_id:
-        description: Id of the testing build.yml run that built the image (it holds the sbom-keel artifact)
+        description: Id of the testing build.yml run that built the image; empty to pull the SBOM by digest
         type: string
-        required: true
+        required: false
+        default: ""
 
 permissions: {}
 
@@ -57,7 +63,7 @@ jobs:
     permissions:
       contents: write # create the release and its tag
       actions: read # download the SBOM of another run
-      packages: read # resolve the digest of a tag
+      packages: read # resolve the digest of a tag and pull the attached SBOM
     steps:
       - name: Resolve the image
         id: image
@@ -89,6 +95,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Download the SBOM
+        if: inputs.run_id != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: sbom-keel
@@ -96,26 +103,92 @@ jobs:
           run-id: ${{ inputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Install ORAS
+        if: inputs.run_id == ''
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+
+      # When the 90-day testing artifact expired (build.yml set run_id=""),
+      # the SPDX SBOM is still attached to the image digest by sign-and-publish.
+      - name: Pull the SBOM from the image
+        if: inputs.run_id == ''
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p sbom
+          echo "$GITHUB_TOKEN" | oras login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          oras pull --artifact-type application/vnd.spdx+json "${IMAGE}@${DIGEST}" -o sbom
+          if [ ! -f sbom/sbom.json ]; then
+            json=$(find sbom -maxdepth 2 -type f -name '*.json' -print -quit)
+            [ -n "$json" ] || { echo "::error::no SPDX JSON attached to ${IMAGE}@${DIGEST}"; exit 1; }
+            cp "$json" sbom/sbom.json
+          fi
+
       - name: Create the release
-        uses: projectbluefin/actions/bootc-build/create-release@9a8faac56515bf8a528472724b3de07724c36959 # v1
-        with:
-          sbom-path: sbom/sbom.json
-          sbom-filename: keel.spdx.json
-          tag: ${{ inputs.tag }}
-          target-sha: ${{ steps.image.outputs.sha }}
-          title: Keel ${{ inputs.tag }}
-          image: ${{ steps.image.outputs.image }}
-          digest: ${{ steps.image.outputs.digest }}
-          repo: ${{ github.repository }}
-          project-name: Keel
-          badge-label: Stable
-          docs-url: https://github.com/HuntedRaven7/Keel/tree/stable/docs
-          notable-packages: >-
-            [
-              {"sbom_name": "linux", "label": "Kernel"},
-              {"sbom_name": "systemd", "label": "systemd"},
-              {"sbom_name": "bootc", "label": "bootc"},
-              {"sbom_name": "podman", "label": "Podman"}
-            ]
-          cert-identity-regexp: ^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/testing$
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          SHA: ${{ steps.image.outputs.sha }}
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CERT_IDENTITY_REGEXP: ^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/testing$
+        run: |
+          set -euo pipefail
+          [[ -f sbom/sbom.json ]] || { echo "::error::sbom/sbom.json is missing"; exit 1; }
+          python3 -c '
+          import json, sys
+          d = json.load(open("sbom/sbom.json"))
+          if "spdxVersion" not in d:
+              sys.exit("sbom/sbom.json is not a valid SPDX document")
+          print(f"SPDX {d[\"spdxVersion\"]} — {len(d.get(\"packages\", []))} packages")
+          '
+          cp sbom/sbom.json keel.spdx.json
+
+          # Idempotent, and never retag a date release to another commit.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            actual=$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${TAG}" --jq .sha)
+            [ "$actual" = "$SHA" ] || { echo "::error::release ${TAG} points at ${actual}, not ${SHA}"; exit 1; }
+            echo "Release ${TAG} already exists."
+            exit 0
+          fi
+          if [ "$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/${TAG}" | jq -r --arg ref "refs/tags/${TAG}" 'any(.[]; .ref == $ref)')" = true ]; then
+            actual=$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${TAG}" --jq .sha)
+            [ "$actual" = "$SHA" ] || { echo "::error::tag ${TAG} points at ${actual}, not ${SHA}"; exit 1; }
+          fi
+
+          # Only compare against older stable-* releases: sysext-<level>
+          # releases are created with --latest=false and carry no SBOM.
+          prev=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,publishedAt \
+            --jq --arg tag "$TAG" "[.[] | select((.tagName | startswith(\"stable-\")) and .tagName != \$tag)] | sort_by(.publishedAt) | .[-1].tagName // empty")
+          notes_args=(--field "tag_name=${TAG}" --raw-field "target_commitish=${SHA}")
+          if [ -n "$prev" ]; then notes_args+=(--field "previous_tag_name=${prev}"); fi
+          gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" --method POST "${notes_args[@]}" \
+            > generated-notes.json 2>/dev/null || echo '{"name":"","body":""}' > generated-notes.json
+
+          {
+            echo "## Keel ${TAG}"
+            echo
+            echo "Image: \`${IMAGE}@${DIGEST}\`"
+            echo
+            jq -r '.body // empty' generated-notes.json
+            echo
+            echo "## Verification"
+            echo
+            echo '```sh'
+            echo "cosign verify \"${IMAGE}:stable\" \\"
+            echo "  --certificate-identity-regexp '${CERT_IDENTITY_REGEXP}' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo "gh attestation verify \"oci://${IMAGE}@${DIGEST}\" --repo ${GITHUB_REPOSITORY}"
+            echo '```'
+            echo
+            echo "The SPDX SBOM of this image is attached as \`keel.spdx.json\`."
+          } > release-notes.md
+
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SHA" \
+            --title "Keel ${TAG}" \
+            --notes-file release-notes.md \
+            keel.spdx.json

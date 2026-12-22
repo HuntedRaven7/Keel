@@ -216,7 +216,13 @@ jobs:
         if: steps.element_cache.outputs.complete != 'true'
         env:
           MATRIX_KEYS: ${{ needs.multirunner.outputs.matrix_keys }}
-          CACHE_REFS: ${{ needs.multirunner.outputs.cache_refs || '{}' }}
+          # bst-ci@2daee3ba computes cache_refs in its planning job but does
+          # not export it as a reusable-workflow output. Reconstruct the exact
+          # chunk ref here from cache_keys the same way the chunk jobs push it:
+          # tag = CACHE_KEY_PREFIX + cache_keys[chunk], where the prefix is ""
+          # on the default branch (CACHE_TAG=latest) and "${CACHE_TAG}-" on
+          # any other ref (Select cache scope in multirunner-build.yml).
+          CACHE_KEYS: ${{ needs.multirunner.outputs.cache_keys || '{}' }}
           # The tag this run's stages were written under: latest on the default
           # branch (testing), ref-<hash> on any other ref.
           CACHE_TAG: ${{ needs.multirunner.outputs.cache_tag || 'latest' }}
@@ -224,6 +230,7 @@ jobs:
           # the same core and this run skipped it, else the cache tag.
           CORE_TAG: ${{ needs.multirunner.outputs.core_tag || needs.multirunner.outputs.cache_tag || 'latest' }}
         run: |
+          set -euo pipefail
           mkdir -p ~/.cache/buildstream
           repo=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
           base="ghcr.io/${repo}/cache-${IMAGE_NAME}"
@@ -233,8 +240,14 @@ jobs:
           }
           restore "${base}-core:${CORE_TAG}" || restore "${base}-core:${CACHE_TAG}" \
             || restore "${base}-core:latest" || echo "::notice::no core cache; it builds here"
+          prefix=""
+          if [ "$CACHE_TAG" != latest ]; then prefix="${CACHE_TAG}-"; fi
           echo "${MATRIX_KEYS:-[]}" | jq -r '.[]' | while read -r chunk; do
-            exact=$(echo "$CACHE_REFS" | jq -r --arg c "$chunk" '.[$c] // empty')
+            key=$(echo "$CACHE_KEYS" | jq -r --arg c "$chunk" '.[$c] // empty')
+            exact=""
+            if [ -n "$key" ]; then
+              exact=$(python3 .bst-ci/scripts/cas_transport.py ref "$GITHUB_REPOSITORY" "$IMAGE_NAME" "" "$chunk" "${prefix}${key}")
+            fi
             { [ -n "$exact" ] && restore "$exact"; } \
               || restore "${base}-${chunk}:${CACHE_TAG}" \
               || restore "${base}-${chunk}:latest" \
@@ -499,6 +512,37 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: scripts/ci/tags.sh --channel stable --image "$IMAGE" | tee -a "$GITHUB_OUTPUT"
 
+      # The SBOM is an artifact of the testing run that built this commit.
+      # Look it up before tagging: if it expired (or the artifact is gone),
+      # fall back to the SPDX SBOM attached to the digest itself. release.yml
+      # accepts an empty run_id and pulls the SBOM by digest in that case.
+      - name: Find the SBOM of the build
+        id: sbom
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.resolve.outputs.digest }}
+          REVISION: ${{ steps.revision.outputs.revision }}
+        run: |
+          set -euo pipefail
+          for id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml --branch testing \
+              --commit "$REVISION" --status success --limit 10 --json databaseId --jq '.[].databaseId'); do
+            n=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/artifacts" \
+              --jq '[.artifacts[] | select(.name == "sbom-keel" and (.expired | not))] | length')
+            if [ "$n" -gt 0 ]; then echo "run_id=${id}" >> "$GITHUB_OUTPUT"; exit 0; fi
+          done
+          echo "::warning title=SBOM artifact missing::no testing run of ${REVISION} has an unexpired sbom-keel artifact (kept 90 days); trying the SBOM attached to the image"
+          mkdir -p sbom
+          if oras pull --artifact-type application/vnd.spdx+json "${IMAGE}@${DIGEST}" -o sbom; then
+            if [ ! -f sbom/sbom.json ]; then
+              json=$(find sbom -maxdepth 2 -type f -name '*.json' -print -quit)
+              [ -z "$json" ] || cp "$json" sbom/sbom.json
+            fi
+          else
+            echo "::warning::oras pull of the attached SBOM failed; release.yml will try again by digest"
+          fi
+          echo "run_id=" >> "$GITHUB_OUTPUT"
+
       # `oras tag` adds tags to the manifest that is already in the registry.
       # Nothing is pulled or pushed, so the digest cannot change.
       - name: Tag the digest as stable
@@ -533,23 +577,6 @@ jobs:
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               "${IMAGE}:${t}" > /dev/null
           done
-
-      # The SBOM is an artifact of the testing run that built this commit.
-      - name: Find the SBOM of the build
-        id: sbom
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REVISION: ${{ steps.revision.outputs.revision }}
-        run: |
-          set -euo pipefail
-          for id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml --branch testing \
-              --commit "$REVISION" --status success --limit 10 --json databaseId --jq '.[].databaseId'); do
-            n=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/artifacts" \
-              --jq '[.artifacts[] | select(.name == "sbom-keel" and (.expired | not))] | length')
-            if [ "$n" -gt 0 ]; then echo "run_id=${id}" >> "$GITHUB_OUTPUT"; exit 0; fi
-          done
-          echo "::error::no testing run of ${REVISION} has an unexpired sbom-keel artifact (kept 90 days). The image is tagged; create the release by hand with release.yml."
-          exit 1
 
   release:
     name: GitHub Release

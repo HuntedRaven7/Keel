@@ -7,7 +7,7 @@ name: promote
 # The PR carries a release gate. The commit status `keel/promotion-gate` on the
 # promotion branch is `success` only when all three hold:
 #   1. the :testing image was built from the current tip of testing,
-#   2. its cosign signature verifies against build.yml on testing or stable,
+#   2. its cosign signature verifies against build.yml on testing,
 #   3. the VM boot smoke test passed on that image (smoke-test.yml).
 # Make `keel/promotion-gate` a required status on stable (docs/ci-pipeline.md).
 # While the installer is not merged the smoke test skips, and the gate stays pending.
