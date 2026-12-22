@@ -2,7 +2,7 @@
 # Build a Keel sysext image from a BuildStream element.
 #
 # Usage: build.sh [--arch x86_64|aarch64] [--output DIR] [--tree DIR] [--build] NAME
-#   NAME      keel-docker | keel-tailscale | keel-netbird  (elements/sysext/NAME.bst)
+#   NAME      keel-docker | keel-tailscale | keel-netbird | keel-k3s | keel-kubeadm  (elements/sysext/NAME.bst)
 #   --tree    use an artifact tree you already checked out (skips bst)
 #   --build   run `bst build` on the element first
 #   --output  where the image goes (default: .build-out/sysext)
@@ -61,8 +61,8 @@ done
 [[ -n "${name}" ]] || { usage >&2; exit 2; }
 
 case "${name}" in
-    keel-docker | keel-tailscale | keel-netbird) ;;
-    *) echo "build.sh: unknown sysext '${name}' (keel-docker, keel-tailscale, keel-netbird; the keel- prefix is required)" >&2; exit 2 ;;
+    keel-docker | keel-tailscale | keel-netbird | keel-k3s | keel-kubeadm) ;;
+    *) echo "build.sh: unknown sysext '${name}' (keel-docker, keel-tailscale, keel-netbird, keel-k3s, keel-kubeadm; the keel- prefix is required)" >&2; exit 2 ;;
 esac
 case "${arch}" in
     x86_64) repart_arch=x86-64 ;;
