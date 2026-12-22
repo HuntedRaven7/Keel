@@ -1,0 +1,21 @@
+#!/usr/bin/bash
+# Create the first user from the installer hand-off directory, once.
+# Licensed under Apache-2.0 (see repository LICENSE).
+set -euo pipefail
+d=/var/lib/keel/first-user
+[[ -r $d/name ]] || exit 0
+name=$(<"$d/name")
+groups=$(<"$d/groups")
+if ! id "$name" >/dev/null 2>&1; then
+    useradd --create-home --shell /bin/bash --groups "$groups" "$name"
+fi
+if [[ -s $d/password-hash ]]; then
+    # chpasswd -e takes the hash on stdin so it never appears in argv or logs.
+    printf '%s:%s\n' "$name" "$(<"$d/password-hash")" | chpasswd -e
+fi
+if [[ -s $d/authorized_keys ]]; then
+    home=$(getent passwd "$name" | cut -d: -f6)
+    install -d -m 0700 -o "$name" -g "$name" "$home/.ssh"
+    install -m 0600 -o "$name" -g "$name" "$d/authorized_keys" "$home/.ssh/authorized_keys"
+fi
+rm -rf "$d"

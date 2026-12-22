@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# keel-install: install Keel to a disk and create the first user.
+# Run as root from the Keel live ISO or from any host with podman.
+# Licensed under Apache-2.0 (see repository LICENSE).
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/.." && pwd)
+# shellcheck source=../lib/provision.sh
+. "$root/lib/provision.sh"
+# shellcheck source=../config/defaults.env
+. "$root/config/defaults.env"
+
+usage() {
+    cat >&2 <<USAGE
+Usage: keel-install --disk DEVICE --user NAME [options]
+
+  --disk DEVICE            target block device, e.g. /dev/vda (ERASED)
+  --user NAME              first user to create (required)
+  --ssh-key-file FILE      SSH public key(s) for that user
+  --password-hash-file F   file holding a crypt(3) hash (openssl passwd -6)
+  --groups LIST            supplementary groups (default: $KEEL_USER_GROUPS_DEFAULT)
+  --image REF              image to install (default: $KEEL_IMAGE_DEFAULT)
+  --fs xfs|btrfs           root filesystem (default: $KEEL_FS_DEFAULT)
+  --yes                    do not ask for confirmation
+
+At least one of --ssh-key-file and --password-hash-file is required.
+If --user is given without either, the password is read from the terminal
+without echo and hashed in memory; it is never printed or written in clear.
+USAGE
+    exit 2
+}
+
+disk="" user="" keyf="" hashf="" groups=$KEEL_USER_GROUPS_DEFAULT
+image=${KEEL_IMAGE:-$KEEL_IMAGE_DEFAULT} fs=$KEEL_FS_DEFAULT yes=0
+
+while (($#)); do
+    case $1 in
+        --disk) disk=${2:?}; shift 2 ;;
+        --user) user=${2:?}; shift 2 ;;
+        --ssh-key-file) keyf=${2:?}; shift 2 ;;
+        --password-hash-file) hashf=${2:?}; shift 2 ;;
+        --groups) groups=${2:?}; shift 2 ;;
+        --image) image=${2:?}; shift 2 ;;
+        --fs) fs=${2:?}; shift 2 ;;
+        --yes) yes=1; shift ;;
+        -h | --help) usage ;;
+        *) keel_msg "unknown argument: $1"; usage ;;
+    esac
+done
+
+[[ $EUID -eq 0 ]] || keel_die "must run as root"
+[[ -n $disk && -n $user ]] || usage
+[[ -b $disk ]] || keel_die "$disk is not a block device"
+keel_validate_fs "$fs"
+keel_validate_user "$user"
+keel_validate_groups "$groups"
+[[ -z $keyf ]] || keel_validate_key_file "$keyf"
+[[ -z $hashf ]] || keel_validate_hash_file "$hashf"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+if [[ -z $keyf && -z $hashf ]]; then
+    [[ -t 0 ]] || keel_die "no credentials given and no terminal to ask on"
+    command -v openssl >/dev/null || keel_die "openssl is needed to hash a typed password"
+    read -r -s -p "Password for $user: " p1 </dev/tty; echo >&2
+    read -r -s -p "Repeat password: " p2 </dev/tty; echo >&2
+    [[ -n $p1 && $p1 == "$p2" ]] || keel_die "passwords are empty or differ"
+    # The hash goes to a 0600 file under a 0700 temp dir. Plaintext goes via stdin only.
+    printf '%s' "$p1" | openssl passwd -6 -stdin >"$tmp/hash"
+    unset p1 p2
+    hashf=$tmp/hash
+fi
+
+if ((!yes)); then
+    read -r -p "Erase $disk and install $image ($fs)? Type 'yes': " a </dev/tty
+    [[ $a == yes ]] || keel_die "aborted"
+fi
+
+keel_msg "installing $image to $disk ($fs)"
+if [[ -n ${KEEL_SOURCE_IMGREF:-} ]]; then
+    # Live ISO: image already in local container storage.
+    bootc install to-disk --source-imgref "$KEEL_SOURCE_IMGREF" --filesystem "$fs" --wipe "$disk"
+else
+    podman pull "$image"
+    podman run --rm --privileged --pid=host --security-opt label=type:unconfined_t \
+        -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
+        "$image" bootc install to-disk --filesystem "$fs" --wipe "$disk"
+fi
+
+mnt=$(mktemp -d)
+cleanup_mnt() { mountpoint -q "$mnt" && umount "$mnt"; rmdir "$mnt" 2>/dev/null || true; rm -rf "$tmp"; }
+trap cleanup_mnt EXIT
+udevadm settle
+rootpart=$(lsblk -nrpo NAME,PARTLABEL "$disk" | awk '$2=="root"{print $1}')
+[[ -n $rootpart ]] || keel_die "could not find the root partition on $disk"
+mount "$rootpart" "$mnt"
+var=$(keel_find_var "$mnt") || keel_die "no ostree stateroot found on $rootpart"
+keel_write_first_user "$var" "$user" "$groups" "$hashf" "$keyf"
+keel_msg "first user '$user' recorded; it is created on first boot"

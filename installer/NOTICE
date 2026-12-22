@@ -1,0 +1,7 @@
+Keel installer
+Licensed under Apache-2.0 (see ../LICENSE).
+
+Design credit: the install flow (choose disk and filesystem, create the first
+user, then install) is inspired by Butterknife by drew / JustAGuyLinux
+(https://justaguy.dev/drew/butterknife), which is licensed GPL-2.0. No Butterknife
+source code is copied into this directory. This is an original implementation.

@@ -1,0 +1,9 @@
+# Layers the first-user service onto a Keel image. Only needed until the main
+# image build ships these files itself (see docs/installer.md).
+ARG KEEL_IMAGE=ghcr.io/huntedraven7/keel:testing
+FROM ${KEEL_IMAGE}
+COPY keel-first-user /usr/libexec/keel-first-user
+COPY keel-first-user.service /usr/lib/systemd/system/keel-first-user.service
+RUN chmod 0755 /usr/libexec/keel-first-user \
+ && mkdir -p /usr/lib/systemd/system/multi-user.target.wants \
+ && ln -sf ../keel-first-user.service /usr/lib/systemd/system/multi-user.target.wants/keel-first-user.service

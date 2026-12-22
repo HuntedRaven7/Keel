@@ -1,0 +1,11 @@
+{
+  "_comment": "Documents the layout bootc install to-disk creates. Informational; checked by tests/installer/static.sh.",
+  "table": "gpt",
+  "default_filesystem": "xfs",
+  "allowed_filesystems": ["xfs", "btrfs"],
+  "partitions": ["bios-boot", "esp", "boot", "root"],
+  "first_user": {
+    "handoff_dir": "/var/lib/keel/first-user",
+    "files": ["name", "groups", "password-hash", "authorized_keys"]
+  }
+}
