@@ -49,10 +49,32 @@ bst *ARGS:
 # Fails on a missing element, a bad variable or a missing overlay directory
 # (files/hardware, files/network, files/userland, files/just, installer/).
 
-# Resolve the element graph without building (bst show)
+# Resolve the element graph without building (bst show), then compare
+# sysext-level with the freedesktop-sdk branch that Dakota tracks
 [group('test')]
-check:
+check: && check-sysext-level
     just bst show {{ bst_target }}
+
+# SYSEXT_LEVEL (include/keel.yml) must equal the freedesktop-sdk branch that
+# Dakota's junction tracks (`track: freedesktop-sdk-26.08*`), because the
+# sysext match key re-keys with that branch. Reads the junction that
+# `bst show` staged under .bst/.
+
+# Check that sysext-level matches Dakota's freedesktop-sdk branch
+[group('test')]
+check-sysext-level:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    level=$(sed -n "s/^ *sysext-level: *'\{0,1\}\([0-9.]*\)'\{0,1\} *$/\1/p" include/keel.yml)
+    f=$(find .bst/staged-junctions/dakota.bst -maxdepth 3 -path '*/elements/freedesktop-sdk.bst' -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -1 | cut -d' ' -f2- || true)
+    [ -n "$level" ] || { echo "check-sysext-level: no sysext-level in include/keel.yml" >&2; exit 1; }
+    [ -n "$f" ] || { echo "check-sysext-level: Dakota junction not staged; run 'just check' first" >&2; exit 1; }
+    branch=$(sed -n 's/^ *track: *freedesktop-sdk-\([0-9][0-9.]*[0-9]\).*/\1/p' "$f" | head -1)
+    if [ "$branch" != "$level" ]; then
+        echo "check-sysext-level: sysext-level is '${level}' but Dakota tracks freedesktop-sdk '${branch}'" >&2
+        exit 1
+    fi
+    echo "sysext-level ${level} matches freedesktop-sdk ${branch}"
 
 # The elements that no public cache has are the ones that you build;
 # everything else is a download. Queries the remote caches.
@@ -241,6 +263,46 @@ lint image_ref=("localhost/" + image_name + ":" + image_tag):
     SUDO_CMD=""
     if [ "$(id -u)" -ne 0 ]; then SUDO_CMD="sudo"; fi
     $SUDO_CMD podman run --rm --pull=never "{{ image_ref }}" bootc container lint
+
+# newuidmap and newgidmap need cap_setuid and cap_setgid (rootless Docker and
+# Podman). elements/keel/capabilities.bst sets them; this reads the
+# security.capability xattr back from the exported (or rechunked) image. The
+# capability must be present, must not come from a setuid bit, and must be
+# "ep" with exactly the two bits. The python snippet decodes the VFS cap blob
+# (revision 2 or 3): flags in word 0 (bit 0 = effective), permitted and
+# inheritable sets as 32-bit little-endian words.
+
+# Check the file capabilities of newuidmap and newgidmap in the image
+[group('test')]
+check-caps image_ref=("localhost/" + image_name + ":" + image_tag):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    SUDO_CMD=""
+    if [ "$(id -u)" -ne 0 ]; then SUDO_CMD="sudo"; fi
+    id=$($SUDO_CMD podman image inspect --format '{{ "{{" }}.Id{{ "}}" }}' "{{ image_ref }}")
+    mnt=$($SUDO_CMD podman image mount "$id")
+    trap '$SUDO_CMD podman image umount "$id" >/dev/null 2>&1 || true' EXIT
+    $SUDO_CMD python3 - "$mnt" <<'PY'
+    import os, struct, sys
+    root = sys.argv[1]
+    want = (1 << 6) | (1 << 7)  # CAP_SETGID | CAP_SETUID
+    bad = 0
+    for name in ("newuidmap", "newgidmap"):
+        path = os.path.join(root, "usr/bin", name)
+        mode = os.lstat(path).st_mode
+        try:
+            blob = os.getxattr(path, "security.capability", follow_symlinks=False)
+        except OSError:
+            print(f"FAIL {name}: no security.capability")
+            bad += 1
+            continue
+        magic, perm0, inh0 = struct.unpack_from("<III", blob)
+        effective = magic & 1
+        ok = effective == 1 and perm0 == want and inh0 == 0 and not mode & 0o6000
+        print(f"{'ok  ' if ok else 'FAIL'} {name}: permitted={perm0:#x} effective={effective} mode={mode & 0o7777:04o}")
+        bad += not ok
+    sys.exit(1 if bad else 0)
+    PY
 
 # Boot a Keel disk image (qcow2 from installer/, #10) in QEMU with UEFI.
 # Optional; not part of CI. Needs qemu-system and OVMF. Ctrl-A X quits.

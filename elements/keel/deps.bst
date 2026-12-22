@@ -4,6 +4,7 @@ kind: stack
 depends:
   - keel/base.bst
   - keel/packages.bst
+  - keel/capabilities.bst
   - keel/hardware.bst
   - keel/network.bst
   - keel/userland.bst
