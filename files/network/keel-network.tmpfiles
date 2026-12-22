@@ -2,5 +2,7 @@
 # resolv.conf points at the resolved stub listener.
 L /etc/resolv.conf - - - - ../run/systemd/resolve/stub-resolv.conf
 # Extra firewall rules (see keel.nft) and sshd hardening drop-ins live in /etc.
+# The sshd drop-in default is copied from /usr/share/factory/etc/ssh/sshd_config.d/.
 d /etc/nftables.d 0755 root root -
 d /etc/ssh/sshd_config.d 0755 root root -
+C /etc/ssh/sshd_config.d/10-keel.conf - - - - -

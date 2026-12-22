@@ -1,4 +1,4 @@
-# Install: /etc/profile.d/10-keel-prompt.sh
+# Install: /usr/share/factory/etc/profile.d/10-keel-prompt.sh
 # Ubuntu-style prompt (user@host:path$) and bash-completion. Interactive bash only.
 [ -n "${BASH_VERSION:-}" ] || return 0
 case $- in

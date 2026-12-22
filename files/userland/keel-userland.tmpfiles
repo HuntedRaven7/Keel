@@ -1,0 +1,6 @@
+# Install: /usr/lib/tmpfiles.d/keel-userland.conf
+# Copy factory defaults into /etc when absent. /etc stays user-owned and a
+# factory reset restores these files. issue.d and motd.d stay read-only in /usr/lib.
+d /etc/profile.d 0755 root root -
+C /etc/profile.d/10-keel-prompt.sh - - - - -
+C /etc/profile.d/20-keel-editor.sh - - - - -
