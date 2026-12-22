@@ -24,7 +24,7 @@
       "description": "bst-ci commit: Justfile bst_ci_commit",
       "customType": "regex",
       "managerFilePatterns": ["/^Justfile$/"],
-      "matchStrings": ["^bst_ci_commit := \"(?<currentDigest>[0-9a-f]{40})\""],
+      "matchStrings": ["(?:^|\\n)bst_ci_commit := \"(?<currentDigest>[0-9a-f]{40})\""],
       "datasourceTemplate": "git-refs",
       "depNameTemplate": "tuna-os/bst-ci",
       "packageNameTemplate": "https://github.com/tuna-os/bst-ci",
@@ -35,7 +35,7 @@
       "customType": "regex",
       "managerFilePatterns": ["/^\\.github/workflows/build\\.yml$/"],
       "matchStrings": [
-        "^\\s*BST_CI_COMMIT:\\s*(?<currentDigest>[0-9a-f]{40})",
+        "(?:^|\\n)\\s*BST_CI_COMMIT:\\s*(?<currentDigest>[0-9a-f]{40})",
         "uses:\\s*tuna-os/bst-ci/\\.github/workflows/multirunner-build\\.yml@(?<currentDigest>[0-9a-f]{40})"
       ],
       "datasourceTemplate": "git-refs",
@@ -44,16 +44,20 @@
       "currentValueTemplate": "main"
     },
     {
-      "description": "Dakota junction: commit in the tarball url of elements/dakota.bst. 'ref' (sha256 of the tarball) is NOT updated; run 'just update-dakota'.",
+      "description": "bst2 image digest: Justfile bst2_image and the BST2_IMAGE/bst2_image pins in build.yml and sysext.yml (scripts/ci/check-pins.sh requires them to match)",
       "customType": "regex",
-      "managerFilePatterns": ["/^elements/dakota\\.bst$/"],
-      "matchStrings": [
-        "url:\\s*https://github\\.com/projectbluefin/dakota/archive/(?<currentDigest>[0-9a-f]{40})\\.tar\\.gz"
+      "managerFilePatterns": [
+        "/^Justfile$/",
+        "/^\\.github/workflows/(build|sysext)\\.yml$/"
       ],
-      "datasourceTemplate": "git-refs",
-      "depNameTemplate": "projectbluefin/dakota",
-      "packageNameTemplate": "https://github.com/projectbluefin/dakota",
-      "currentValueTemplate": "testing"
+      "matchStrings": [
+        "bst2_image := env\\(\"BST2_IMAGE\", \"registry\\.gitlab\\.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2@(?<currentDigest>sha256:[0-9a-f]{64})\"\\)",
+        "(?:^|\\n)\\s*(?:BST2_IMAGE|bst2_image):\\s*registry\\.gitlab\\.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2",
+      "currentValueTemplate": "latest",
+      "versioningTemplate": "docker"
     }
   ],
   "packageRules": [
@@ -70,20 +74,16 @@
       "enabled": false
     },
     {
-      "description": "One PR for all three bst-ci pins (scripts/ci/check-pins.sh fails on a partial bump)",
-      "matchPackageNames": ["tuna-os/bst-ci"],
+      "description": "One PR for all bst-ci and bst2 pins (scripts/ci/check-pins.sh fails on a partial bump)",
+      "matchPackageNames": [
+        "tuna-os/bst-ci",
+        "registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2"
+      ],
       "matchManagers": ["custom.regex"],
       "groupName": "bst-ci",
       "groupSlug": "bst-ci",
       "automerge": false
-    },
-    {
-      "description": "Dakota bump needs 'just update-dakota' to refresh ref (hosted app cannot run postUpgradeTasks)",
-      "matchPackageNames": ["projectbluefin/dakota"],
-      "matchManagers": ["custom.regex"],
-      "automerge": false,
-      "addLabels": ["needs-update-dakota"],
-      "prBodyNotes": ["**Do not merge as is.** Only the commit in `url` changed. Run `just update-dakota` on this branch to refresh `ref` (sha256 of the tarball). It also picks the newest green Dakota commit, which can differ from the one proposed here."]
     }
-  ]
+  ],
+  "description": "Dakota (elements/dakota.bst) is bumped manually with 'just update-dakota': 'url' holds the commit and 'ref' its sha256, and postUpgradeTasks are blocked on Mend-hosted Renovate."
 }
