@@ -19,7 +19,7 @@ bad() { fail=$((fail + 1)); printf 'FAIL %s\n' "$1"; [[ -z "${2:-}" ]] || printf
 BIN="${TMP}/bin"
 mkdir -p "${BIN}"
 for c in systemctl systemd-sysext systemd-sysusers systemd-tmpfiles usermod nft \
-    mokutil uupd git loginctl newuidmap dockerd-rootless-setuptool.sh; do
+    mokutil uupd git loginctl bootc newuidmap dockerd-rootless-setuptool.sh; do
     printf '#!/bin/sh\necho "%s $*" >>"$STUB_LOG"\nexit 0\n' "$c" >"${BIN}/${c}"
 done
 # git clone creates a fake brew checkout
@@ -32,6 +32,18 @@ if [ "$1" = clone ]; then
     printf '#!/bin/sh\n' >"$last/bin/brew"
     chmod +x "$last/bin/brew"
 fi
+S
+# bootc status --json: STUB_BOOTC_STAGED=<digest> adds a staged image
+cat >"${BIN}/bootc" <<'S'
+#!/bin/sh
+echo "bootc $*" >>"$STUB_LOG"
+booted='{"image":{"imageDigest":"sha256:aaa"}}'
+if [ -n "${STUB_BOOTC_STAGED:-}" ]; then
+    staged="{\"image\":{\"imageDigest\":\"$STUB_BOOTC_STAGED\"}}"
+else
+    staged=null
+fi
+printf '{"status":{"booted":%s,"staged":%s}}\n' "$booted" "$staged"
 S
 cat >"${BIN}/swapon" <<'S'
 #!/bin/sh
@@ -126,7 +138,7 @@ expect_log() { grep -qF -- "$1" "${STUB_LOG}" && ok "$2" || bad "$2" "log lacks 
 expect_nolog() { grep -qF -- "$1" "${STUB_LOG}" && bad "$2" "log has '$1'" || ok "$2"; }
 
 # --- sudo message ------------------------------------------------------------
-for r in docker docker-remove "kubernetes k3s" tailscale netbird-remove "open-port 22" "close-port 22" brew update; do
+for r in docker docker-remove "kubernetes k3s" tailscale netbird-remove "open-port 22" "close-port 22" brew update sysext-update; do
     new_env sudo
     serve_sysext docker
     # shellcheck disable=SC2086
@@ -149,11 +161,16 @@ expect_rc 1 "invalid protocol rejected"
 run port -- open-port 8080 udp
 expect_rc 0 "open udp/8080"
 [[ -f "${ROOT}/etc/nftables.d/keel-port-udp-8080.nft" ]] && ok "port file written" || bad "port file written"
-grep -q 'udp dport 8080 accept' "${ROOT}/etc/nftables.d/keel-port-udp-8080.nft" && ok "port rule content" || bad "port rule content"
+grep -qx 'add element inet keel extra_udp_ports { 8080 }' "${ROOT}/etc/nftables.d/keel-port-udp-8080.nft" && ok "port rule content (inet keel set)" || bad "port rule content (inet keel set)"
+run port -- open-port 8081
+grep -qx 'add element inet keel extra_tcp_ports { 8081 }' "${ROOT}/etc/nftables.d/keel-port-tcp-8081.nft" && ok "tcp is the default proto" || bad "tcp is the default proto"
+run port -- close-port 8081
 run port -- open-port 8080 udp
 expect_rc 0 "open-port re-run"
 [[ "$(find "${ROOT}/etc/nftables.d" -type f | wc -l)" -eq 1 ]] && ok "re-run leaves one file" || bad "re-run leaves one file"
-expect_log "systemctl reload-or-restart nftables.service" "nftables reloaded"
+expect_log "systemctl reload-or-restart keel-nftables.service" "keel-nftables.service reloaded"
+expect_nolog "reload-or-restart nftables.service" "distro nftables.service untouched"
+grep -rq 'inet filter' "${ROOT}/etc/nftables.d" && bad "no inet filter in port files" || ok "no inet filter in port files"
 run port -- open-port 65535
 expect_rc 0 "port 65535 accepted"
 run port -- close-port 8080 udp
@@ -163,10 +180,30 @@ run port -- close-port 8080 udp
 expect_rc 0 "close-port re-run"
 # rejected by nft: reverted
 printf '#!/bin/sh\nexit 1\n' >"${BIN}/nft"
-printf 'include "/etc/nftables.d/*.nft"\n' >"${ROOT}/etc/nftables.conf"
+mkdir -p "${ROOT}/usr/lib/keel"
+printf 'include "/etc/nftables.d/*.nft"\n' >"${ROOT}/usr/lib/keel/nftables.nft"
 run port -- open-port 9999
 [[ "${RC}" -ne 0 && ! -e "${ROOT}/etc/nftables.d/keel-port-tcp-9999.nft" ]] && ok "nft rejection reverts" || bad "nft rejection reverts" "${OUT}"
 printf '#!/bin/sh\necho "nft $*" >>"$STUB_LOG"\n' >"${BIN}/nft"
+
+# Generated port files must load with the real nft against the #24 ruleset.
+# Needs unprivileged user+net+mount namespaces and overlayfs; skipped otherwise.
+new_env nftcheck
+run nftcheck -- open-port 8080
+run nftcheck -- open-port 51820 udp
+FIX="${HERE}/fixtures/keel.nft"
+check_script="mkdir -p '${TMP}/up' '${TMP}/wk' && mount -t overlay overlay -o lowerdir=/etc,upperdir='${TMP}/up',workdir='${TMP}/wk' /etc && mkdir -p /etc/nftables.d && cp '${ROOT}'/etc/nftables.d/*.nft /etc/nftables.d/ && nft -c -f '${FIX}'"
+if command -v unshare >/dev/null && /usr/bin/nft --version >/dev/null 2>&1 && unshare -rnm true 2>/dev/null; then
+    if unshare -rnm sh -c "${check_script}" >"${TMP}/nftcheck.out" 2>&1; then
+        ok "port files load with nft -c against the #24 ruleset"
+    elif grep -qi 'overlay\|permission\|not permitted' "${TMP}/nftcheck.out"; then
+        printf 'skip nft -c check (namespace/overlay unavailable)\n'
+    else
+        bad "port files load with nft -c against the #24 ruleset" "$(cat "${TMP}/nftcheck.out")"
+    fi
+else
+    printf 'skip nft -c check (unshare or nft unavailable)\n'
+fi
 
 # --- docker ------------------------------------------------------------------
 new_env docker
@@ -259,6 +296,8 @@ expect_rc 0 "netbird-remove re-run"
 
 # --- nvidia-mok --------------------------------------------------------------
 new_env mok
+run mok -- nvidia-mok
+[[ "${RC}" -ne 0 && "${OUT}" == *"placeholder"* ]] && ok "nvidia-mok refuses the placeholder key path" || bad "nvidia-mok refuses the placeholder key path" "${OUT}"
 run mok -- nvidia-mok /etc/pki/missing.der
 expect_rc 1 "nvidia-mok missing cert"
 mkdir -p "${ROOT}/etc/pki"
@@ -278,10 +317,21 @@ expect_rc 1 "nvidia-mok rejects traversal"
 new_env brew
 run brew -- brew
 expect_rc 0 "brew install"
+BREW_TAG="$(sed -n 's/^KEEL_BREW_TAG="\(.*\)"$/\1/p' "${HERE}/../../files/just/lib/keel-brew.sh")"
+[[ -n "${BREW_TAG}" ]] && ok "brew tag pin present (${BREW_TAG})" || bad "brew tag pin present"
+expect_log "git clone --quiet --depth 1 --branch ${BREW_TAG} " "brew clones pinned tag, shallow"
 [[ -x "${ROOT}/home/linuxbrew/.linuxbrew/bin/brew" ]] && ok "brew binary present" || bad "brew binary present"
 : >"${STUB_LOG}"
 run brew -- brew
 expect_nolog "git clone" "brew re-run does not clone"
+
+new_env brewseed
+mkdir -p "${ROOT}/usr/share/bluefin/homebrew-seed/Homebrew" "${ROOT}/usr/share/bluefin/homebrew-seed/bin"
+printf '#!/bin/sh\n' >"${ROOT}/usr/share/bluefin/homebrew-seed/bin/brew"
+chmod +x "${ROOT}/usr/share/bluefin/homebrew-seed/bin/brew"
+run brewseed -- brew
+expect_rc 0 "brew from seed"
+expect_nolog "git clone" "seed path does not clone"
 
 # --- update / status ---------------------------------------------------------
 new_env upd
@@ -292,10 +342,32 @@ run upd -- update
 expect_rc 0 "update"
 expect_log "uupd" "uupd run"
 expect_log "systemd-sysext refresh" "installed sysext refreshed"
+expect_log "bootc status --json" "update checks bootc status"
+# staged image: skip sysext reinstall, tell the user, exit 0
+: >"${STUB_LOG}"
+run upd STUB_BOOTC_STAGED=sha256:bbb -- update
+expect_rc 0 "update with staged image exits 0"
+expect_out 'A new OS image is staged. Reboot, then run `ujust sysext-update`.' "staged image message"
+expect_log "uupd" "uupd still runs when image staged"
+expect_nolog "systemd-sysext refresh" "no sysext reinstall when image staged"
+expect_nolog "curl" "no download when image staged"
+# staged equals booted digest: not pending
+: >"${STUB_LOG}"
+run upd STUB_BOOTC_STAGED=sha256:aaa -- update
+expect_log "systemd-sysext refresh" "staged == booted is not pending"
+# sysext-update refreshes installed sysexts
+: >"${STUB_LOG}"
+run upd -- sysext-update
+expect_rc 0 "sysext-update"
+expect_log "systemd-sysext refresh" "sysext-update refreshes"
+expect_nolog "uupd" "sysext-update does not run uupd"
 run upd KEEL_EUID=1000 -- sysext-status
 expect_rc 0 "sysext-status works without root"
 expect_out "host SYSEXT_LEVEL: ${LEVEL}" "status shows level"
 expect_out "docker:" "status lists docker"
+new_env upd2
+run upd2 -- sysext-update
+expect_rc 0 "sysext-update with nothing installed"
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [[ "${fail}" -eq 0 ]]
