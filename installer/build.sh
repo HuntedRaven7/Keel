@@ -54,14 +54,18 @@ keel_validate_fs "$fs"
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
-if ((firstboot)); then
+if ((firstboot)) && [[ $target == qcow2 ]]; then
     layered=localhost/keel-installer-layer:local
     keel_msg "layering first-user service onto $image"
     podman build -t "$layered" --build-arg "KEEL_IMAGE=$image" "$here/firstboot"
     image=$layered
+elif ((firstboot)); then
+    keel_msg "note: --with-firstboot is ignored for the ISO; the unmodified image is used as the payload"
 fi
 
-build_qcow2() {
+# Subshell bodies keep the EXIT trap's local mount/loop variables in scope
+# even when keel_die exits during an error.
+build_qcow2() (
     [[ $EUID -eq 0 ]] || keel_die "qcow2 build must run as root"
     [[ -n $user ]] || keel_die "--user is required for qcow2"
     keel_validate_user "$user"
@@ -75,10 +79,27 @@ build_qcow2() {
 
     local raw="$out/keel-$fs.raw" qcow="$out/keel-$fs.qcow2" loop="" mnt=""
     cleanup() {
-        [[ -z $mnt ]] || { mountpoint -q "$mnt" && umount "$mnt"; rmdir "$mnt" 2>/dev/null || true; }
-        [[ -z $loop ]] || losetup -d "$loop" 2>/dev/null || true
+        local rc=0
+        if [[ -n $mnt ]]; then
+            if umount -R "$mnt"; then
+                rmdir "$mnt" 2>/dev/null || true
+                mnt=""
+            else
+                keel_msg "failed to unmount $mnt (leaving loop attached)"
+                rc=1
+            fi
+        fi
+        if ((rc == 0)) && [[ -n $loop ]]; then
+            if losetup -d "$loop"; then
+                loop=""
+            else
+                keel_msg "failed to detach $loop"
+                rc=1
+            fi
+        fi
+        return "$rc"
     }
-    trap cleanup EXIT
+    trap 'cleanup || exit 1' EXIT
 
     rm -f "$raw" "$qcow"
     truncate -s "$size" "$raw"
@@ -99,24 +120,53 @@ build_qcow2() {
     local var
     var=$(keel_find_var "$mnt") || keel_die "no ostree stateroot in $raw"
     keel_write_first_user "$var" "$user" "$groups" "$hashf" "$keyf"
-    cleanup; trap - EXIT; loop="" mnt=""
+    local rc=0
+    cleanup || rc=$?
+    trap - EXIT
+    ((rc == 0)) || exit "$rc"
+    loop="" mnt=""
 
     qemu-img convert -f raw -O qcow2 -c "$raw" "$qcow"
     rm -f "$raw"
     keel_msg "wrote $qcow"
-}
+)
 
-build_iso() {
-    # Wraps osbuild's image-builder generic-iso. The ISO boots the Keel image
-    # itself as a live system and carries it as the install payload; run
-    # keel-install from that live system. See docs/installer.md for the
-    # contract the image must meet.
-    command -v image-builder >/dev/null || keel_die "missing tool: image-builder (https://github.com/osbuild/image-builder)"
-    [[ -z $user && -z $keyf && -z $hashf ]] || keel_msg "note: user options are ignored for the ISO; keel-install asks at install time"
+build_iso() (
+    # Wraps osbuild's image-builder generic-iso. The ISO boots a thin layer on
+    # $image as a live system and embeds the unmodified $image as its install
+    # payload in /var/lib/containers/storage; run keel-install from that live
+    # system. See docs/installer.md for the image contract and prerequisites.
+    [[ $EUID -eq 0 ]] || keel_die "ISO build must run as root (image-builder needs root and root's container storage)"
+    for c in podman image-builder; do
+        command -v "$c" >/dev/null || keel_die "missing tool: $c (image-builder: https://github.com/osbuild/image-builder)"
+    done
+    [[ -z $user && -z $keyf && -z $hashf ]] || keel_msg "note: user options are ignored for the ISO; pass --user and credentials to keel-install at install time"
+
+    # image-builder copies --bootc-installer-payload-ref from root's container
+    # storage into the ISO's squashfs at /var/lib/containers/storage.
+    if [[ $image == localhost/* ]]; then
+        podman image exists "$image" || keel_die "local image '$image' not found"
+    else
+        podman image exists "$image" || podman pull "$image"
+    fi
+
+    # Layer only a marker file onto the live root; the payload stays unmodified.
+    # COPY (not RUN) avoids requiring a shell or coreutils inside the image.
+    local live=localhost/keel-iso-live:local ctx
+    ctx=$(mktemp -d)
+    trap 'rm -rf "$ctx"' EXIT
+    printf '%s\n' "containers-storage:$image" >"$ctx/source-imgref"
+    cat >"$ctx/Containerfile" <<EOF
+FROM $image
+COPY source-imgref /usr/lib/keel/source-imgref
+EOF
+    keel_msg "layering /usr/lib/keel/source-imgref onto live ISO root ($image)"
+    podman build -t "$live" -f "$ctx/Containerfile" "$ctx"
+
     ( cd "$out" && image-builder build generic-iso \
-        --bootc-ref "$image" --bootc-installer-payload-ref "$image" --bootc-default-fs "$fs" )
+        --bootc-ref "$live" --bootc-installer-payload-ref "$image" --bootc-default-fs "$fs" )
     keel_msg "ISO written below $out"
-}
+)
 
 case $target in
     qcow2) build_qcow2 ;;

@@ -5,13 +5,13 @@ root := justfile_directory() / ".."
 out := invocation_directory() / "out"
 
 qcow2 user key:
-    sudo {{root}}/installer/build.sh qcow2 --image {{image}} --fs {{fs}} --out {{out}} --user {{user}} --ssh-key-file {{key}} --with-firstboot
+    sudo {{ root }}/installer/build.sh qcow2 --image {{ image }} --fs {{ fs }} --out {{ out }} --user {{ user }} --ssh-key-file {{ key }}
 
 iso:
-    {{root}}/installer/build.sh iso --image {{image}} --fs {{fs}} --out {{out}}
+    sudo {{ root }}/installer/build.sh iso --image {{ image }} --fs {{ fs }} --out {{ out }}
 
 check:
-    {{root}}/tests/installer/static.sh
+    {{ root }}/tests/installer/static.sh
 
 smoke qcow2 user key:
-    {{root}}/tests/installer/smoke-qcow2.sh {{qcow2}} {{user}} {{key}}
+    {{ root }}/tests/installer/smoke-qcow2.sh {{ qcow2 }} {{ user }} {{ key }}

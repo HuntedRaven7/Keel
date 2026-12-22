@@ -24,9 +24,10 @@ Usage: keel-install --disk DEVICE --user NAME [options]
   --fs xfs|btrfs           root filesystem (default: $KEEL_FS_DEFAULT)
   --yes                    do not ask for confirmation
 
-At least one of --ssh-key-file and --password-hash-file is required.
-If --user is given without either, the password is read from the terminal
-without echo and hashed in memory; it is never printed or written in clear.
+Credentials are passed via --ssh-key-file and/or --password-hash-file
+(a single-line crypt(3) hash file; plaintext password arguments do not exist).
+If neither is given, a password is prompted on the terminal and hashed in memory;
+it is never printed or written in clear.
 USAGE
     exit 2
 }
@@ -77,20 +78,43 @@ if ((!yes)); then
     [[ $a == yes ]] || keel_die "aborted"
 fi
 
+# ISOs built by installer/build.sh iso record the embedded payload imgref here.
+source_imgref=${KEEL_SOURCE_IMGREF:-}
+if [[ -z $source_imgref && -r /usr/lib/keel/source-imgref ]]; then
+    IFS= read -r source_imgref </usr/lib/keel/source-imgref || true
+fi
+[[ -z $source_imgref || $source_imgref =~ ^[A-Za-z][A-Za-z0-9.+_:/@-]*$ ]] \
+    || keel_die "invalid source imgref '$source_imgref'"
+
 keel_msg "installing $image to $disk ($fs)"
-if [[ -n ${KEEL_SOURCE_IMGREF:-} ]]; then
-    # Live ISO: image already in local container storage.
-    bootc install to-disk --source-imgref "$KEEL_SOURCE_IMGREF" --filesystem "$fs" --wipe "$disk"
+if [[ -n $source_imgref ]]; then
+    # Live ISO: install offline from the embedded payload, but track $image for updates.
+    command -v bootc >/dev/null || keel_die "missing tool: bootc"
+    bootc install to-disk --source-imgref "$source_imgref" --target-imgref "$image" \
+        --filesystem "$fs" --wipe "$disk"
+elif podman image exists "$image"; then
+    # Local payload in container storage (e.g. an ISO without the marker file).
+    command -v bootc >/dev/null || keel_die "missing tool: bootc"
+    bootc install to-disk --source-imgref "containers-storage:$image" --target-imgref "$image" \
+        --filesystem "$fs" --wipe "$disk"
 else
     podman pull "$image"
     podman run --rm --privileged --pid=host --security-opt label=type:unconfined_t \
         -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
-        "$image" bootc install to-disk --filesystem "$fs" --wipe "$disk"
+        "$image" bootc install to-disk --target-imgref "$image" --filesystem "$fs" --wipe "$disk"
 fi
 
 mnt=$(mktemp -d)
-cleanup_mnt() { mountpoint -q "$mnt" && umount "$mnt"; rmdir "$mnt" 2>/dev/null || true; rm -rf "$tmp"; }
-trap cleanup_mnt EXIT
+cleanup_mnt() {
+    local rc=0
+    if mountpoint -q "$mnt"; then
+        umount -R "$mnt" || { keel_msg "failed to unmount $mnt"; rc=1; }
+    fi
+    rmdir "$mnt" 2>/dev/null || true
+    rm -rf "$tmp"
+    return "$rc"
+}
+trap 'cleanup_mnt || exit 1' EXIT
 udevadm settle
 rootpart=$(lsblk -nrpo NAME,PARTLABEL "$disk" | awk '$2=="root"{print $1}')
 [[ -n $rootpart ]] || keel_die "could not find the root partition on $disk"
