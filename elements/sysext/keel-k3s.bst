@@ -1,11 +1,8 @@
 # k3s sysext (issue #17): the official static k3s binary plus kubectl, crictl
 # and ctr as symlinks to it (k3s dispatches on argv[0]). No install script is used.
-# The sysext is named "k3s": ujust and the release asset names use that name
-# (docs/ujust.md in PR #25).
-#
-# The release metadata include is Dakota's (include/sysext-release.yml at
-# projectbluefin/dakota b7ff4924). It comes from the shared sysext work on
-# feat/sysext-core; see docs/sysexts-kubernetes.md.
+# The sysext is named "keel-k3s": the image is keel-k3s-<level>-<arch>.raw and
+# the descriptor is extension-release.keel-k3s (`ujust kubernetes k3s`).
+# Release metadata comes from include/sysext-release.yml.
 kind: manual
 (@): include/sysext-release.yml
 
@@ -27,9 +24,11 @@ sources:
     directory: files
 
 variables:
-  extension: k3s
-  # Upstream tag v1.37.4+k3s1 without the "v". Keep in step with the URLs above.
-  extension-version: '1.37.4+k3s1'
+  extension: keel-k3s
+  # Upstream tag v1.37.4+k3s1 without the "v" and the "+k3s1" build suffix:
+  # scripts/sysext/verify.sh accepts only decimal components in SYSEXT_VERSION_ID.
+  # Keep in step with the URLs above.
+  extension-version: '1.37.4'
   # Units are added: PID 1 must rediscover them after a merge.
   extension-reload-manager: '1'
 

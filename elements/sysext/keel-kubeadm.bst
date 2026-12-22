@@ -1,16 +1,13 @@
 # kubeadm sysext (issue #18): kubeadm, kubelet, kubectl, crictl, a private
 # containerd + runc and the CNI plugins, all from pinned official releases.
-# The sysext is named "kubeadm": ujust and the release asset names use that name
-# (docs/ujust.md in PR #25). The extension-release file is therefore
-# extension-release.kubeadm.
+# The sysext is named "keel-kubeadm": the image is keel-kubeadm-<level>-<arch>.raw
+# and the descriptor is extension-release.keel-kubeadm (`ujust kubernetes kubeadm`).
 #
 # The CRI is this sysext's own containerd (keel-containerd.service, socket
 # /run/keel-containerd/containerd.sock), not the Docker sysext's. See
 # docs/sysexts-kubernetes.md for the reasoning.
 #
-# The release metadata include is Dakota's (include/sysext-release.yml at
-# projectbluefin/dakota b7ff4924). It comes from the shared sysext work on
-# feat/sysext-core; see docs/sysexts-kubernetes.md.
+# Release metadata comes from include/sysext-release.yml.
 #
 # Versions, bumped together by hand (no renovate rule yet):
 #   Kubernetes v1.38.0, containerd 2.4.3, runc 1.6.1, CNI plugins v1.10.0, cri-tools v1.38.0
@@ -23,28 +20,28 @@ sources:
     filename: kubeadm
     (?):
       - arch == "x86_64":
-          url: https://dl.k8s.io/release/v1.38.0/bin/linux/amd64/kubeadm
+          url: k8s_release:v1.38.0/bin/linux/amd64/kubeadm
           ref: a2d3d94a17bd3006efc729e37c48489fdadb25d2f52d4e942e4fa251fb487b12
       - arch == "aarch64":
-          url: https://dl.k8s.io/release/v1.38.0/bin/linux/arm64/kubeadm
+          url: k8s_release:v1.38.0/bin/linux/arm64/kubeadm
           ref: e556f49fbdc74d06f816f74d661497ebc06e35595f20e2ea9d488cffd32e096d
   - kind: remote
     filename: kubelet
     (?):
       - arch == "x86_64":
-          url: https://dl.k8s.io/release/v1.38.0/bin/linux/amd64/kubelet
+          url: k8s_release:v1.38.0/bin/linux/amd64/kubelet
           ref: 5d0162dbabbb0bb933e77032e488ed1f96b7276f9d52d5e1d0d6034d31ab5c44
       - arch == "aarch64":
-          url: https://dl.k8s.io/release/v1.38.0/bin/linux/arm64/kubelet
+          url: k8s_release:v1.38.0/bin/linux/arm64/kubelet
           ref: 14397fa5aa1eacb6575a890dedad0c55ec3d6da0906f78d058f0916071a32608
   - kind: remote
     filename: kubectl
     (?):
       - arch == "x86_64":
-          url: https://dl.k8s.io/release/v1.38.0/bin/linux/amd64/kubectl
+          url: k8s_release:v1.38.0/bin/linux/amd64/kubectl
           ref: 1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd
       - arch == "aarch64":
-          url: https://dl.k8s.io/release/v1.38.0/bin/linux/arm64/kubectl
+          url: k8s_release:v1.38.0/bin/linux/arm64/kubectl
           ref: 221b7e17e75568a6b65f8c73e8c2db5392784c0083328b83e9c80e603817eee0
   # crictl: tarball with one file, "crictl".
   - kind: tar
@@ -93,7 +90,7 @@ sources:
     directory: files
 
 variables:
-  extension: kubeadm
+  extension: keel-kubeadm
   # Kubernetes version without the "v". Keep in step with the URLs above.
   extension-version: '1.38.0'
   extension-reload-manager: '1'
