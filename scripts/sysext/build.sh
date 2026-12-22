@@ -9,11 +9,13 @@
 #
 # Output, in --output: <name>-<level>-<arch>.raw and <name>-<level>-<arch>.raw.sha256
 # (content "<hex>  <image>"), for example keel-docker-26.08-x86_64.raw. This is the
-# naming `ujust` downloads (docs/ujust.md on PR #25, PROPOSED): release tag
-# sysext-<level>, installed as /var/lib/extensions/<name>.raw. The name carries the
-# keel- prefix because systemd-sysext needs extension-release.<name> to match the
-# image file name. <level> is the SYSEXT_LEVEL that the element
-# wrote into extension-release.<name>; <arch> is uname -m style.
+# naming `ujust` downloads (docs/ujust.md on PR #25): release tag
+# sysext-<level>, installed as /var/lib/extensions/<name>.raw. NAME already
+# includes the keel- prefix (keel-docker, keel-tailscale, keel-netbird,
+# keel-k3s or keel-kubeadm), because systemd-sysext needs
+# extension-release.<name> to match the image file name. <level> is the
+# SYSEXT_LEVEL that the element wrote into extension-release.<name>; <arch> is
+# uname -m style.
 #
 # Environment:
 #   BST             how to run BuildStream (default: bst). `BST="just bst"` runs it in
