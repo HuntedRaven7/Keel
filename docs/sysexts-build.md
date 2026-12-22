@@ -1,28 +1,31 @@
 # Building sysexts
 
-How Keel's Docker, Tailscale and NetBird sysexts are defined, built and checked.
+How Keel's Docker, Tailscale, NetBird, k3s and kubeadm sysexts are defined, built and checked.
 Issues: #15 (Docker), #16 (rootless Docker), #19 (Tailscale), #20 (NetBird); epic #6.
 Which sysexts exist for users, and the install flow, are in `docs/sysexts.md` (PR #23)
 and `docs/ujust.md` (PR #25). This page is about the build side.
 
-Kubernetes (#17, #18) and CI (#21) are not part of this: nothing here publishes
-anything to GitHub Releases yet.
+Kubernetes-specific choices (#17, #18, PR #28) are in `docs/sysexts-kubernetes.md`;
+CI (#21) is not part of this: nothing here publishes anything to GitHub Releases yet.
 
 ## Layout
 
 ```
 include/sysext-variables.yml   sysext-os-id, sysext-arch (sysext-level is in include/keel.yml)
 include/sysext-release.yml     writes usr/lib/extension-release.d/extension-release.<name>
-                               (<name> is keel-docker, keel-tailscale or keel-netbird)
-include/keel.yml               also holds the docker_static source alias
+                               (<name> is keel-docker, keel-tailscale, keel-netbird,
+                               keel-k3s or keel-kubeadm)
+include/keel.yml               also holds the dest_unreach, docker_static and k8s_release source aliases
 elements/sysext/
   keel-docker.bst              Docker Engine, containerd, runc, Compose, Buildx, rootless extras
   keel-tailscale.bst           tailscale, tailscaled
   keel-netbird.bst             netbird
+  keel-k3s.bst                 k3s (PR #28)
+  keel-kubeadm.bst             kubeadm and kubelet (PR #28)
 files/docker/                  units, presets, sysusers, tmpfiles, modules-load, sysctl
 files/tailscale/               tailscaled.service, preset
 files/netbird/                 netbird.service, preset
-scripts/sysext/build.sh        element -> keel-<name>-<level>-<arch>.raw + .sha256
+scripts/sysext/build.sh        <name> (including the keel- prefix) -> <name>-<level>-<arch>.raw + .sha256
 scripts/sysext/verify.sh       inspect an image or a checked-out tree
 scripts/sysext/repart.d/       systemd-repart definitions for the unsigned image
 ```
@@ -54,7 +57,7 @@ EXTENSION_RELOAD_MANAGER=1
 | `EXTENSION_RELOAD_MANAGER=1` | PID 1 reloads after a merge so it finds the new units. | `systemd-sysext` |
 
 The file name must be `extension-release.<name>` with `<name>` equal to the image
-name (`keel-docker`, `keel-tailscale`, `keel-netbird`). `systemd-sysext` requires it:
+name (`keel-docker`, `keel-tailscale`, `keel-netbird`, `keel-k3s`, `keel-kubeadm`). `systemd-sysext` requires it:
 it reads `extension-release.<name>` for the image `<name>.raw`, and an image whose
 file does not match is not merged. `ujust` installs the image as
 `/var/lib/extensions/<name>.raw` and reads that exact file from it. The `keel-` prefix
@@ -85,9 +88,10 @@ scripts/sysext/build.sh --tree path/to/tree keel-netbird
 ```
 
 Output in `.build-out/sysext/` (ignored by git): `keel-docker-26.08-x86_64.raw` and
-`keel-docker-26.08-x86_64.raw.sha256` (`<hex>  <file>`). This is the naming proposed
-in `docs/ujust.md` (release tag `sysext-<level>`, asset `<name>-<level>-<arch>.raw`,
-with `<name>` = `keel-docker`, `keel-tailscale` or `keel-netbird`).
+`keel-docker-26.08-x86_64.raw.sha256` (`<hex>  <file>`). This is the naming in
+`docs/ujust.md` (release tag `sysext-<level>`, asset `<name>-<level>-<arch>.raw`,
+with `<name>` = `keel-docker`, `keel-tailscale`, `keel-netbird`, `keel-k3s` or
+`keel-kubeadm`). `build.sh` takes `<name>` already including the `keel-` prefix.
 
 `build.sh` runs `systemd-repart --offline=yes` as a normal user with
 `mkfs.erofs` (zstd). The image is a GPT disk with an EROFS root partition and a
@@ -144,8 +148,8 @@ Installed to `/usr/bin` and `/usr/libexec/docker/cli-plugins/`. Units in
 - `keel-docker-setup.service`: a oneshot that docker.socket, docker.service and
   containerd.service require. It runs `systemd-sysusers` (group `docker`),
   `systemd-tmpfiles` (`/var/lib/docker`), `systemd-modules-load` (`overlay`,
-  `br_netfilter`) and `systemd-sysctl` (`net.ipv4.ip_forward = 1`) from the
-  extension's own files. `systemd-sysusers`, `modules-load` and `sysctl` are not
+  `br_netfilter`) from the extension's own files. `systemd-sysusers` and
+  `modules-load` are not
   ordered after `systemd-sysext.service`, so without it a reboot with Docker
   already installed would start the socket before the group exists. Dakota solves
   the same problem with `dakota-developer-experience.service`.
@@ -155,8 +159,9 @@ Differences from Dakota's `files/docker/`: the setup unit; `docker.service`
 requires it; `/usr/bin/kill` instead of `/bin/kill`; the `modprobe overlay` line is
 dropped from `containerd.service` (the setup unit loads it); IPv6 forwarding
 (`net.ipv6.conf.all.forwarding`) is not enabled: it would turn off router
-advertisements on the host's interfaces. IPv4 forwarding is also set by the base
-image (`90-keel-sysctl.conf`, PR #24).
+advertisements on the host's interfaces. IPv4 forwarding is not set by this sysext
+either: the base image owns `net.ipv4.ip_forward` as the single source
+(`90-keel-sysctl.conf`, PR #24).
 
 **Coexistence with Podman.** Docker listens on `/run/docker.sock`, keeps data in
 `/var/lib/docker` and `/var/lib/containerd` and bridges on `docker0`. Podman uses
@@ -240,16 +245,17 @@ rootlesskit 3.4.0 (bundled in the Docker extras tarball). Tailscale's GitHub tag
 Each element's build fails when the unpacked binary reports another version than the
 variable.
 
-`docker_static` is not an alias at the Dakota pin, so `include/keel.yml` defines it.
-`github_files` and `tailscale_pkgs` come from Dakota's `include/aliases.yml`.
+`dest_unreach`, `docker_static` and `k8s_release` are not aliases at the Dakota pin,
+so `include/keel.yml` defines them. `github_files` and `tailscale_pkgs` come from
+Dakota's `include/aliases.yml`.
 
 ## Validation done
 
 On x86_64, with BuildStream 2.8.2 in the bst2 container and the overlay directories of
-PRs #24, #25 and #26 in a scratch copy:
+PRs #24, #25, #26 and #28 in a scratch copy:
 
-- `bst show` resolves all three elements for x86_64 and aarch64.
-- `bst build` of all three elements succeeds on x86_64 (unpack, version check, install).
+- `bst show` resolves all five elements for x86_64 and aarch64.
+- `bst build` of the three core elements succeeds on x86_64 (unpack, version check, install).
 - `scripts/sysext/build.sh` packed each into an image (docker 118 MiB, tailscale 40 MiB,
   netbird 16 MiB); a second build gave a byte-identical image; the signed path
   (`VERITY_KEY`/`VERITY_CERT` with a throwaway key) also works.

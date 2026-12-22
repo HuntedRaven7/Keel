@@ -4,8 +4,9 @@
 #
 # An element sets, in its own variables:
 #   extension:         the sysext name and the image name (keel-<name>):
-#                      keel-docker, keel-tailscale or keel-netbird. The file name
-#                      has to be extension-release.<name> for the image <name>.raw.
+#                      keel-docker, keel-tailscale, keel-netbird, keel-k3s or
+#                      keel-kubeadm. The file name has to be
+#                      extension-release.<name> for the image <name>.raw.
 #   extension-version: SYSEXT_VERSION_ID, the version of the shipped software.
 # and may set extension-reload-manager ('1' asks PID 1 to reload after a
 # merge so new system units are found; default '1').

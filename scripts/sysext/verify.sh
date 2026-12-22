@@ -69,10 +69,10 @@ offset=0
 if [[ -f "${target}" ]]; then
     mode=image
     base="$(basename -- "${target}")"
-    if [[ "${base}" =~ ^(keel-[a-z0-9]+)-([A-Za-z0-9._]+)-(x86_64|aarch64)\.raw$ ]]; then
+    if [[ "${base}" =~ ^(keel-[a-z0-9]+(-[a-z0-9]+)*)-([A-Za-z0-9._]+)-(x86_64|aarch64)\.raw$ ]]; then
         : "${name:=${BASH_REMATCH[1]}}"
-        : "${level:=${BASH_REMATCH[2]}}"
-        : "${arch:=${BASH_REMATCH[3]}}"
+        : "${level:=${BASH_REMATCH[3]}}"
+        : "${arch:=${BASH_REMATCH[4]}}"
     else
         fail "file name '${base}' is not keel-<name>-<level>-<arch>.raw"
     fi
@@ -163,7 +163,7 @@ if [[ -z "${relname}" && "${can_list}" -eq 1 ]]; then
 fi
 [[ -n "${relname}" ]] || { echo "verify.sh: cannot tell the extension name; pass --name" >&2; exit 2; }
 
-if [[ ! "${relname}" =~ ^keel-[a-z0-9]+$ ]]; then
+if [[ ! "${relname}" =~ ^keel-[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
     echo "verify.sh: extension name '${relname}' must be keel-<name>" >&2
     exit 2
 fi
@@ -261,7 +261,7 @@ if [[ "${can_list}" -eq 1 ]]; then
         for u in "${units[@]}"; do
             [[ -n "${u}" ]] || continue
             content="$(get_file "${udir}/${u}" || true)"
-            [[ "${content}" == *$'\n[Install]'* ]] || continue
+            grep -Eq '^[[:space:]]*\[Install\][[:space:]]*(#.*)?$' <<<"${content}" || continue
             if awk -v u="${u}" '$1 == "disable" && $2 == u { f = 1 } END { exit !f }' <<<"${presets}"; then
                 ok "${scope} unit ${u} is disabled by preset"
             else

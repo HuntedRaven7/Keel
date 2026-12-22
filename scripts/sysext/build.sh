@@ -2,18 +2,20 @@
 # Build a Keel sysext image from a BuildStream element.
 #
 # Usage: build.sh [--arch x86_64|aarch64] [--output DIR] [--tree DIR] [--build] NAME
-#   NAME      keel-docker | keel-tailscale | keel-netbird  (elements/sysext/NAME.bst)
+#   NAME      keel-docker | keel-tailscale | keel-netbird | keel-k3s | keel-kubeadm  (elements/sysext/NAME.bst)
 #   --tree    use an artifact tree you already checked out (skips bst)
 #   --build   run `bst build` on the element first
 #   --output  where the image goes (default: .build-out/sysext)
 #
 # Output, in --output: <name>-<level>-<arch>.raw and <name>-<level>-<arch>.raw.sha256
 # (content "<hex>  <image>"), for example keel-docker-26.08-x86_64.raw. This is the
-# naming `ujust` downloads (docs/ujust.md on PR #25, PROPOSED): release tag
-# sysext-<level>, installed as /var/lib/extensions/<name>.raw. The name carries the
-# keel- prefix because systemd-sysext needs extension-release.<name> to match the
-# image file name. <level> is the SYSEXT_LEVEL that the element
-# wrote into extension-release.<name>; <arch> is uname -m style.
+# naming `ujust` downloads (docs/ujust.md on PR #25): release tag
+# sysext-<level>, installed as /var/lib/extensions/<name>.raw. NAME already
+# includes the keel- prefix (keel-docker, keel-tailscale, keel-netbird,
+# keel-k3s or keel-kubeadm), because systemd-sysext needs
+# extension-release.<name> to match the image file name. <level> is the
+# SYSEXT_LEVEL that the element wrote into extension-release.<name>; <arch> is
+# uname -m style.
 #
 # Environment:
 #   BST             how to run BuildStream (default: bst). `BST="just bst"` runs it in
@@ -61,8 +63,8 @@ done
 [[ -n "${name}" ]] || { usage >&2; exit 2; }
 
 case "${name}" in
-    keel-docker | keel-tailscale | keel-netbird) ;;
-    *) echo "build.sh: unknown sysext '${name}' (keel-docker, keel-tailscale, keel-netbird; the keel- prefix is required)" >&2; exit 2 ;;
+    keel-docker | keel-tailscale | keel-netbird | keel-k3s | keel-kubeadm) ;;
+    *) echo "build.sh: unknown sysext '${name}' (keel-docker, keel-tailscale, keel-netbird, keel-k3s, keel-kubeadm; the keel- prefix is required)" >&2; exit 2 ;;
 esac
 case "${arch}" in
     x86_64) repart_arch=x86-64 ;;

@@ -15,4 +15,3 @@ ExecStart=/usr/bin/systemd-sysusers /usr/lib/sysusers.d/docker.conf
 ExecStart=/usr/bin/systemd-tmpfiles --create /usr/lib/tmpfiles.d/docker.conf
 # A missing module (for example built into the kernel) must not stop Docker.
 ExecStart=-/usr/lib/systemd/systemd-modules-load /usr/lib/modules-load.d/docker.conf
-ExecStart=-/usr/lib/systemd/systemd-sysctl /usr/lib/sysctl.d/60-docker.conf
