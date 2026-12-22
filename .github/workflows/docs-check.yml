@@ -29,7 +29,7 @@ jobs:
           while IFS= read -r f; do
             [ -n "$f" ] || continue
             case "$f" in
-              docs/*|CHANGELOG.md) docs=1 ;;
+              docs/*|CHANGELOG.md|AGENTS.md|.agents/skills/*) docs=1 ;;
               *) code=1 ;;
             esac
           done <<< "$files"

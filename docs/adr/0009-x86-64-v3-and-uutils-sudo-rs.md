@@ -1,6 +1,7 @@
 # 0009. x86_64-v3 baseline, uutils and sudo-rs stay
 
 - Status: Accepted
+- Issue: #3
 
 ## Context
 

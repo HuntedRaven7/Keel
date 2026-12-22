@@ -1,6 +1,6 @@
 # NNNN. Title
 
-- Status: Proposed | Accepted | Superseded by NNNN
+- Status: Proposed | Accepted | Accepted-for-later | Superseded by NNNN
 - Date: YYYY-MM-DD
 - Issue: #N
 
