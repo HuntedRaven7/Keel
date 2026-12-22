@@ -1,8 +1,8 @@
 # Hardware enablement
 
-Issue: #8. Files live in `files/hardware/`. They are plain overlays; the
-BuildStream elements that install them do not exist yet. Each file starts with
-an `Install:` comment giving its target path in the image.
+Issue: #8. Files live in `files/hardware/`. They are plain overlays installed by
+the base-image PR's `keel/hardware.bst`, `network.bst` and `userland.bst` overlays.
+Each file starts with an `Install:` comment giving its target path in the image.
 
 | File | Install path | Purpose | Source / reference |
 |---|---|---|---|
