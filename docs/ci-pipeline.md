@@ -140,7 +140,7 @@ Every `uses:` is a full commit SHA with a version comment. `scripts/ci/check-pin
 | What | Pin | Where |
 |---|---|---|
 | `projectbluefin/actions` | `9a8faac56515bf8a528472724b3de07724c36959` (`v1`) | many `uses:` lines |
-| `tuna-os/bst-ci` | `259a0db34ce2eb83c7dc692ed27a0d0a5cdc3665` | `build.yml` `uses:` and `BST_CI_COMMIT`, Justfile `bst_ci_commit` |
+| `tuna-os/bst-ci` | `2daee3ba91e6bbbd274fe3ceaeb028011b9d8e14` | `build.yml` `uses:` and `BST_CI_COMMIT`, Justfile `bst_ci_commit` |
 | bst2 container | digest `sha256:ca6001c4...5196cc` | `build.yml`, `sysext.yml`, Justfile |
 
 The bst-ci pin is the one in the Justfile and in `tuna-os/bst-image-template`, so the multirunner and `chunkify.sh` come from the same commit. `check-pins.sh` fails when the three copies differ. bst-ci has newer commits (latest checked: `2daee3ba91e6bbbd274fe3ceaeb028011b9d8e14`). Move all three copies in one commit.
