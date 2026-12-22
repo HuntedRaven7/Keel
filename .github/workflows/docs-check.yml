@@ -1,0 +1,39 @@
+name: docs-check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  docs-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Warn when code changes have no docs change
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -u
+          files=$(git diff --name-only "$BASE_SHA...$HEAD_SHA") || {
+            echo "::warning::docs-check could not compute the diff."
+            exit 0
+          }
+          code=0
+          docs=0
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            case "$f" in
+              docs/*|CHANGELOG.md) docs=1 ;;
+              *) code=1 ;;
+            esac
+          done <<< "$files"
+          if [ "$code" -eq 1 ] && [ "$docs" -eq 0 ]; then
+            echo "::warning::Files outside docs/ changed, but docs/ and CHANGELOG.md did not. Update the affected docs and add a CHANGELOG.md entry (see AGENTS.md)."
+          fi
+          exit 0
