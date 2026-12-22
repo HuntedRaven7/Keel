@@ -60,6 +60,7 @@ jobs:
           scripts/ci/test-sysext-matrix.sh
           scripts/ci/test-sysext-pack.sh
           scripts/ci/test-sysext-publish.sh
+          scripts/ci/test-promotion-digest.sh
 
   pinned-fetches:
     permissions:

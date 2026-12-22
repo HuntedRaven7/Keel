@@ -29,7 +29,18 @@ mksquashfs "$tmp/inner" "$tmp/rawdir/k3s.raw" -quiet -noappend >/dev/null
 out=$("$here/sysext-pack.sh" keel-k3s aarch64 "$tmp/rawdir" "$tmp/out")
 [[ -f $tmp/out/keel-k3s-27.01-aarch64.raw ]] && ok "prebuilt .raw" || bad "prebuilt .raw: $out"
 
+mk "$tmp/kubeadm" keel-kubeadm 26.08 "ARCHITECTURE=x86-64"
+out=$("$here/sysext-pack.sh" keel-kubeadm x86_64 "$tmp/kubeadm" "$tmp/out")
+[[ -f $tmp/out/keel-kubeadm-26.08-x86_64.raw && -f $tmp/out/keel-kubeadm-26.08-x86_64.raw.sha256 ]] && ok "keel-kubeadm asset and .sha256" || bad "keel-kubeadm: $out"
+[[ $(cat "$tmp/out/keel-kubeadm-26.08-x86_64.raw.sha256" | awk '{print $2}') == keel-kubeadm-26.08-x86_64.raw ]] && ok ".sha256 names the asset" || bad ".sha256 content"
+
 # Refusals.
+# The release file must be named after the image: extension-release.docker does not fit keel-docker.
+mk "$tmp/oldname" docker 26.08
+if "$here/sysext-pack.sh" keel-docker x86_64 "$tmp/oldname" "$tmp/o2" >/dev/null 2>&1; then bad "extension-release.docker accepted for keel-docker"; else ok "extension-release name must match the sysext name"; fi
+# SYSEXT_LEVEL in the environment, when set, must equal the file's.
+if SYSEXT_LEVEL=27.01 "$here/sysext-pack.sh" keel-docker x86_64 "$tmp/tree" "$tmp/o2" >/dev/null 2>&1; then bad "level skew accepted"; else ok "SYSEXT_LEVEL env mismatch refused"; fi
+SYSEXT_LEVEL=26.08 "$here/sysext-pack.sh" keel-docker x86_64 "$tmp/tree" "$tmp/o3" >/dev/null && ok "SYSEXT_LEVEL env match accepted" || bad "level match refused"
 mk "$tmp/skew" keel-docker 26.08 "ARCHITECTURE=arm64"
 if "$here/sysext-pack.sh" keel-docker x86_64 "$tmp/skew" "$tmp/o2" >/dev/null 2>&1; then bad "arch mismatch accepted"; else ok "ARCHITECTURE mismatch refused"; fi
 mkdir -p "$tmp/nolevel/usr/lib/extension-release.d"; echo ID=_any >"$tmp/nolevel/usr/lib/extension-release.d/extension-release.keel-docker"

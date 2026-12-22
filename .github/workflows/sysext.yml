@@ -5,8 +5,12 @@ name: sysext
 # refused, and publishes <name>-<level>-<arch>.raw and .sha256 to the GitHub
 # Release sysext-<level>. See docs/ci-pipeline.md, "Sysext pipeline".
 #
-# This is a skeleton. Entries whose BuildStream element is not in the checkout
-# yet are skipped, and the VM test skips until the installer (PR #26) exists.
+# Names: keel-docker, keel-k3s, keel-kubeadm, keel-tailscale, keel-netbird.
+# Entries whose BuildStream element is not in the checkout yet are skipped, and
+# the VM test skips until the installer (PR #26) exists. Publishing happens on a
+# push to stable (a promotion that touched the paths below), or on a manual run
+# with publish=true on testing or stable. Pull requests and pushes to testing
+# build and test only.
 
 on:
   push:
@@ -139,6 +143,8 @@ jobs:
     permissions:
       contents: read
       packages: read
+      pull-requests: read # a push to stable: find the promotion PR
+      statuses: read # and the digest its gate recorded
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix.outputs.vm_matrix) }}
@@ -186,12 +192,24 @@ jobs:
           # The host image of the branch under test: testing for pull requests
           # into testing, stable for stable, testing otherwise.
           CHANNEL: ${{ github.base_ref || github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           KEEL_SYSEXT_TEST_REQUIRED: "1"
+          # Extra flags for installer/build.sh qcow2; empty, as the base image
+          # ships keel-first-user (PR #27). Set it to --with-firstboot otherwise.
+          KEEL_INSTALLER_EXTRA_ARGS: ${{ vars.KEEL_INSTALLER_EXTRA_ARGS }}
         run: |
           set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/keel"
           case "$CHANNEL" in stable) tag=stable ;; *) tag=testing ;; esac
+          ref="${image}:${tag}"
+          if [ "$EVENT_NAME" = push ] && [ "$CHANNEL" = stable ]; then
+            # build.yml may not have tagged :stable yet. Test the promoted digest.
+            digest=$(scripts/ci/promotion-digest.sh "$GITHUB_SHA" | sed -n 's/^digest=//p')
+            ref="${image}@${digest}"
+          fi
           raw=$(ls dist/"$NAME"-*-x86_64.raw)
-          scripts/ci/sysext-vm-test.sh "$NAME" "$raw" "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/keel:${tag}"
+          scripts/ci/sysext-vm-test.sh "$NAME" "$raw" "$ref"
 
   publish:
     name: Publish to GitHub Releases

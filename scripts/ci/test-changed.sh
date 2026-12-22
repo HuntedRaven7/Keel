@@ -16,13 +16,15 @@ check() { # name expected event ref base head [push_image]
     got=$(EVENT_NAME=$3 REF_NAME=$4 BASE_SHA=$5 HEAD_SHA=$6 PUSH_IMAGE=${7:-true} "$here/changed.sh" 2>/dev/null | tr '\n' ' ')
     if [[ $got == "$2" ]]; then echo "ok   $1"; else echo "FAIL $1: got '$got', want '$2'"; fail=1; fi
 }
-check "docs-only PR does not build"        "build=false push=false channel= "          pull_request feat/x "$base" "$docs"
-check "element PR builds, never pushes"    "build=true push=false channel= "           pull_request feat/x "$base" "$elem"
-check "docs-only push to testing skips"    "build=false push=true channel=testing "    push testing "$base" "$docs"
-check "element push to testing builds"     "build=true push=true channel=testing "     push testing "$base" "$elem"
-check "docs-only push to stable builds"    "build=true push=true channel=stable "      push stable "$base" "$docs"
-check "dispatch on testing pushes"         "build=true push=true channel=testing "     workflow_dispatch testing "" "$elem"
-check "dispatch with push_image=false"     "build=true push=false channel= "           workflow_dispatch testing "" "$elem" false
-check "dispatch on a feature branch"       "build=true push=false channel= "           workflow_dispatch feat/x "" "$elem"
-check "unknown base builds"                "build=true push=true channel=testing "     push testing 0000000000000000000000000000000000000000 "$docs"
+check "docs-only PR does not build"        "build=false push=false promote=false channel= "          pull_request feat/x "$base" "$docs"
+check "element PR builds, never pushes"    "build=true push=false promote=false channel= "           pull_request feat/x "$base" "$elem"
+check "docs-only push to testing skips"    "build=false push=true promote=false channel=testing "    push testing "$base" "$docs"
+check "element push to testing builds"     "build=true push=true promote=false channel=testing "     push testing "$base" "$elem"
+check "push to stable copies, never builds" "build=false push=false promote=true channel=stable " push stable "$base" "$elem"
+check "dispatch on stable promotes"        "build=false push=false promote=true channel=stable " workflow_dispatch stable "" "$elem"
+check "dispatch on stable, push_image=false" "build=false push=false promote=false channel= " workflow_dispatch stable "" "$elem" false
+check "dispatch on testing pushes"         "build=true push=true promote=false channel=testing "     workflow_dispatch testing "" "$elem"
+check "dispatch with push_image=false"     "build=true push=false promote=false channel= "           workflow_dispatch testing "" "$elem" false
+check "dispatch on a feature branch"       "build=true push=false promote=false channel= "           workflow_dispatch feat/x "" "$elem"
+check "unknown base builds"                "build=true push=true promote=false channel=testing "     push testing 0000000000000000000000000000000000000000 "$docs"
 exit "$fail"

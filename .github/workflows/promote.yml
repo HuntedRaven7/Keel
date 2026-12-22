@@ -2,6 +2,7 @@ name: promote
 
 # Opens or refreshes the pull request that promotes testing to stable
 # (ADR 0004). It never merges, never pushes to stable and never rolls back.
+# It does not copy the image: build.yml does that when the PR is merged.
 #
 # The PR carries a release gate. The commit status `keel/promotion-gate` on the
 # promotion branch is `success` only when all three hold:
@@ -10,6 +11,8 @@ name: promote
 #   3. the VM boot smoke test passed on that image (smoke-test.yml).
 # Make `keel/promotion-gate` a required status on stable (docs/ci-pipeline.md).
 # While the installer is not merged the smoke test skips, and the gate stays pending.
+# The success status names the digest that passed. After the PR merges, build.yml
+# copies that digest to :stable and does not build (docs/ci-pipeline.md).
 
 on:
   workflow_dispatch:
@@ -30,7 +33,7 @@ env:
   TARGET_BRANCH: stable
   PROMOTION_BRANCH: auto/promote-testing-to-stable
   GATE_CONTEXT: keel/promotion-gate
-  CERT_IDENTITY_REGEXP: ^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/(testing|stable)$
+  CERT_IDENTITY_REGEXP: ^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/testing$
 
 jobs:
   prepare:
@@ -291,11 +294,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           STATE: ${{ steps.gate.outputs.status }}
           READY: ${{ steps.gate.outputs.ready }}
+          DIGEST: ${{ needs.prepare.outputs.digest }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           sha=$BRANCH_SHA
-          if [ "$READY" = true ]; then desc="Signed image at the tip of testing passed the VM boot smoke test"
+          # The description carries the digest that was verified and smoke-tested.
+          # build.yml copies exactly that digest to :stable after the merge
+          # (scripts/ci/promotion-digest.sh reads it back). 140 characters at most.
+          if [ "$READY" = true ] && ! [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::the gate passed without an image digest"; exit 1
+          fi
+          if [ "$READY" = true ]; then desc="Verified and smoke-tested image ${DIGEST}"
           else desc="Gate not passed: see the PR body"; fi
           gh api "repos/${GITHUB_REPOSITORY}/statuses/${sha}" -X POST \
             -f state="$STATE" -f context="$GATE_CONTEXT" -f description="$desc" -f target_url="$RUN_URL"

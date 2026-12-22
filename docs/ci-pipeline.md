@@ -6,10 +6,10 @@ Implements issues #4 (CI, caching, signing, promotion) and #21 (sysext CI skelet
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `build.yml` | push to `testing` or `stable`, pull request, dispatch | Builds `oci/keel.bst`, rechunks, pushes, signs, scans. Stable also creates a GitHub Release. |
-| `promote.yml` | dispatch, optional weekly schedule | Opens or refreshes the `testing` to `stable` PR and posts the release gate. |
+| `build.yml` | push to `testing` or `stable`, pull request, dispatch | On `testing` and pull requests: builds `oci/keel.bst`, rechunks, pushes (testing only), signs, scans. On `stable`: no build; copies the tested `:testing` digest to `:stable` and creates a GitHub Release. |
+| `promote.yml` | dispatch, optional weekly schedule | Opens or refreshes the `testing` to `stable` PR and posts the release gate, which records the digest that passed. |
 | `smoke-test.yml` | called by `promote.yml`, dispatch | Installs the image into a qcow2, boots it in QEMU/KVM, logs in over SSH. |
-| `release.yml` | called by `build.yml` on stable, dispatch | Creates the GitHub Release `stable-YYYYMMDD(.N)` with SBOM diff and verification notes. |
+| `release.yml` | called by `build.yml` after the copy to stable, dispatch | Creates the GitHub Release `stable-YYYYMMDD(.N)` with SBOM diff and verification notes. |
 | `sysext.yml` | push or PR touching sysext files, dispatch | Builds, VM-tests and publishes sysexts (#21). |
 | `cleanup.yml` | monthly, dispatch | Prunes old GHCR images by a conservative rule. |
 | `ci-lint.yml` | PR or push touching CI files | actionlint, SHA pins, shellcheck, tests of `scripts/ci`, pinned-fetches gate. |
@@ -26,17 +26,19 @@ changes ──► multirunner (tuna-os/bst-ci: plan, core, chunks, element cache
                 │
         ┌───────┼───────────┐
         ▼       ▼           ▼
-      sign    scan      (stable only) release ◄── sign
+      sign    scan        (testing and pull requests)
    (cosign,  (Trivy)
  SBOM, SLSA)
+
+push to stable:  changes ──► copy (verify, oras tag) ──► release
                                    build-gate: one always-running check "build"
 ```
 
-- `changes` runs `scripts/ci/changed.sh`. A pull request or a push to `testing` builds only when a build input changed (`elements/`, `files/`, `installer/`, `include/`, `project.conf`, `Justfile`, `Containerfile`, `buildstream-ci.conf`, `build.yml`). A push to `stable` always builds. A dispatch always builds.
+- `changes` runs `scripts/ci/changed.sh`. A pull request or a push to `testing` builds only when a build input changed (`elements/`, `files/`, `installer/`, `include/`, `project.conf`, `Justfile`, `Containerfile`, `buildstream-ci.conf`, `build.yml`). A push to `stable` never builds: it runs the `copy` job (see Promotion). A dispatch on `testing` or a feature branch builds; a dispatch on `stable` copies.
 - `multirunner` calls `tuna-os/bst-ci/.github/workflows/multirunner-build.yml` at a commit SHA. It plans only the elements that no public cache (cache.projectbluefin.io, GNOME, freedesktop-sdk) has, builds them across runners and hands the BuildStream cache to `build_final` as archives and per-element artifacts on GHCR (`ghcr.io/huntedraven7/keel/cache-keel-*`, `bst-cache-keel`).
 - `build_final` stays in this repo, so the signing identity is this repository. It runs the recipes of PR #27: `just bst build`, `just export`, `just chunkify` (chunkah, via bst-ci's `chunkify.sh`), `just lint`. It pushes with `bootc-build/push-image`.
 - Rechunking uses the Justfile's `chunkify`, not the `bootc-build/chunka` action. chunkah needs the ownership manifest that the BuildStream build writes, and the Justfile already wires that up.
-- Pull requests build and lint the image and never push, sign or scan. Pull requests from forks are not built (the build needs `packages: write`).
+- Pull requests build and lint the image (the build jobs run on every non-fork pull request that changes a build input, so the result shows on the PR) and never push, sign or scan. Pull requests from forks are not built (the build needs `packages: write`).
 - `build-gate` is the job to require in branch protection. It passes when every other job passed or was skipped.
 
 ## Tags
@@ -44,9 +46,11 @@ changes ──► multirunner (tuna-os/bst-ci: plan, core, chunks, element cache
 | Branch | Tags pushed |
 |---|---|
 | `testing` | `:testing`, `:testing-YYYYMMDD`, or `:testing-YYYYMMDD.N` when that day's tag exists |
-| `stable` | `:stable`, `:stable-YYYYMMDD`, or `:stable-YYYYMMDD.N` |
+| `stable` | `:stable`, `:stable-YYYYMMDD`, or `:stable-YYYYMMDD.N`, added to the digest that the promotion gate approved. Not built. |
 
-`scripts/ci/tags.sh` computes them from the tags already in GHCR (N is the highest existing suffix plus one). A dated tag is never moved. Both tags point at one digest: the default tag is pushed and the dated tag is a server-side copy. The same version string (`YYYYMMDD` or `YYYYMMDD.N`) goes into `/usr/lib/os-release` (`VERSION_ID`) and the `org.opencontainers.image.version` label through `OCI_IMAGE_VERSION`.
+`scripts/ci/tags.sh` computes them from the tags already in GHCR (N is the highest existing suffix plus one). A dated tag is never moved. On `testing` both tags point at one digest: the default tag is pushed and the dated tag is a server-side copy. On `stable` both are `oras tag` additions to the existing `:testing` digest. The same version string (`YYYYMMDD` or `YYYYMMDD.N`) goes into `/usr/lib/os-release` (`VERSION_ID`) and the `org.opencontainers.image.version` label through `OCI_IMAGE_VERSION`.
+
+Because `:stable` is the `:testing` image, its `VERSION_ID` and version label read `testing-YYYYMMDD(.N)`'s date, and the release tag `stable-YYYYMMDD(.N)` is the promotion date.
 
 The Bluefin `generate-tags` action is not used. It builds Fedora style `testing-<ver>` tags, and renames the stable stream to `stable-daily`.
 
@@ -64,10 +68,12 @@ Verify an image:
 
 ```sh
 cosign verify ghcr.io/huntedraven7/keel:stable \
-  --certificate-identity-regexp '^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/(testing|stable)$' \
+  --certificate-identity-regexp '^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/testing$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 gh attestation verify oci://ghcr.io/huntedraven7/keel:stable --repo HuntedRaven7/Keel
 ```
+
+Only `build.yml` on `testing` signs. `:stable` carries the same signature, because cosign signatures and the GitHub attestations are stored by digest.
 
 `scan` runs `bootc-build/scan-image` (Trivy) on the pushed digest and uploads SARIF to the Security tab. It reports and does not block: the action ignores `exit-code`. The scan runs after the push, not before, because the image is several GB and a pre-push scan needs an archive of it on a nearly full runner disk.
 
@@ -80,9 +86,19 @@ Follows ADR 0004 and Dakota. Nobody pushes to `stable`.
 3. `smoke` calls `smoke-test.yml` on that digest (only when the signature verified).
 4. `promote` rebuilds the branch `auto/promote-testing-to-stable` as one commit on top of `stable` that carries the tree of `testing` (`scripts/ci/promote-branch.sh`, the method of `reusable-promote-squash.yml`), opens or edits the PR, renders its body with `render-pr-body`, fills the gate checklist with `render-gate-section`, and posts the commit status `keel/promotion-gate` on the branch.
 
-The status is `success` only when the image is current, verified and the smoke test passed. It is `failure` when the smoke test failed or the signature did not verify, and `pending` otherwise. Make it a required status on `stable`. A merge of the PR starts `build.yml` on `stable`, which builds, signs and releases `:stable`.
+The status is `success` only when the image is current, verified and the smoke test passed. Its description then holds the digest (`Verified and smoke-tested image sha256:...`). It is `failure` when the smoke test failed or the signature did not verify, and `pending` otherwise. Make it a required status on `stable`.
 
-The smoke test skips while `installer/build.sh` and `tests/installer/smoke-qcow2.sh` (PR #26) are not in the checkout. A skip ends the run green and leaves the gate `pending`, so nothing is promoted without a boot test.
+### What happens when the PR is merged: copy, not rebuild
+
+A push to `stable` starts `build.yml`, whose `copy` job does not run BuildStream:
+
+1. `scripts/ci/promotion-digest.sh` finds the merged promotion PR for the pushed commit, reads the newest `keel/promotion-gate` status on its head commit, requires `success` and takes the digest from the description. A commit that no gated promotion PR merged fails the job.
+2. The image's `org.opencontainers.image.revision` commit must have the same tree as the stable commit.
+3. `cosign verify` (identity: `build.yml` on `testing`) and `gh attestation verify` (SLSA provenance required, SPDX SBOM attestation warns when missing) run again on the digest.
+4. `oras tag` adds `:stable` and `:stable-YYYYMMDD(.N)` to that digest. Nothing is pulled or pushed, so the digest cannot change. The job checks with `oras resolve` that both tags give the same digest, then runs `cosign verify` on the `stable` and dated tags.
+5. `release.yml` creates the GitHub Release `stable-YYYYMMDD(.N)`, with the SBOM from the `sbom-keel` artifact of the `testing` run that built the commit (kept 90 days; the job fails with a message if it expired).
+
+So `:stable` is the exact image that was tested. A re-run of the job after success adds the next `.N` dated tag for the same digest.
 
 There is no automatic rollback. To roll back, revert on `testing` through a PR and promote again. Do not move `:stable` by hand.
 
@@ -96,9 +112,9 @@ The promotion branch is pushed with `GITHUB_TOKEN`, so GitHub starts no workflow
 
 ## Sysext pipeline (#21)
 
-`scripts/ci/sysexts.json` lists the sysexts: `keel-docker`, `keel-tailscale`, `keel-netbird`, `keel-k3s`, `keel-kubernetes`. Each has an `element` path below `elements/`. The sysext branches (`feat/sysext-core`, `feat/sysext-kubernetes`) own the elements. The paths in the file (`sysext/<name>.bst`) are a guess to be corrected by them. An entry whose element file is missing is skipped, so this workflow can merge first.
+`scripts/ci/sysexts.json` lists the sysexts: `keel-docker`, `keel-tailscale`, `keel-netbird` (elements in PR #29) and `keel-k3s`, `keel-kubeadm` (PR #28, renamed there from `k3s.bst` and `kubernetes.bst`). The element of each is `elements/sysext/<name>.bst`. An entry whose element file is missing is skipped, so this workflow can merge first.
 
-Element contract: `bst artifact checkout` yields either one `*.raw` image or a root file system. Both need `usr/lib/extension-release.d/extension-release.<name>` with `SYSEXT_LEVEL` (and `ARCHITECTURE`, when present, equal to the job's arch). A root file system is packed as squashfs with zstd and files owned by root.
+Element contract (open item: PR #29's elements set `extension: docker`, `tailscale`, `netbird`, so they write `extension-release.docker`; this pipeline and `ujust` (PR #25) need `extension-release.keel-docker` and so on, and `sysext-pack.sh` refuses the other name. The elements need `extension: keel-<name>`): `bst artifact checkout` yields either one `*.raw` image or a root file system. Both need `usr/lib/extension-release.d/extension-release.<name>` with `SYSEXT_LEVEL` (and `ARCHITECTURE`, when present, equal to the job's arch). A root file system is packed as squashfs with zstd and files owned by root.
 
 | Job | What |
 |---|---|
@@ -109,9 +125,13 @@ Element contract: `bst artifact checkout` yields either one `*.raw` image or a r
 
 This matches the layout that PR #25 assumes: tag `sysext-<level>`, asset `<name>-<level>-<arch>.raw`, checksum file `<asset>.sha256`.
 
-Publishing happens on a push to `stable`, or on a dispatch with `publish` ticked on `testing` or `stable`. Pull requests and other pushes build and test only. It refuses to publish while the VM test cannot run (installer missing), unless the repository variable `KEEL_SYSEXT_PUBLISH_UNTESTED` is `true`. aarch64 sysexts are built and published but not booted: hosted arm64 runners are not assumed to offer KVM.
+Publishing happens on a push to `stable` that touched the sysext paths, or on a dispatch with `publish` ticked on `testing` (the escape hatch) or `stable`. Pull requests and pushes to `testing` build and test only. On a push to `stable` the VM test boots the promoted digest, not `:stable`, which `build.yml` may not have tagged yet. Assets are `<name>-<level>-<arch>.raw` and `<asset>.raw.sha256` on the release `sysext-<level>` (`SYSEXT_LEVEL`, now 26.08), created with `--latest=false`. `publish` refuses while the VM test cannot run (installer missing), unless the repository variable `KEEL_SYSEXT_PUBLISH_UNTESTED` is `true`; that is a temporary opt-out until the installer lands. aarch64 sysexts are built and published but not booted: hosted arm64 runners are not assumed to offer KVM. aarch64 base image builds stay deferred (issue #35).
 
-Open: PR #25's `keel-common.sh` uses the names `docker`, `k3s`, `kubeadm`, `tailscale`, `netbird`. The names here follow the request: `keel-docker`, `keel-k3s`, `keel-kubernetes` and so on. One side has to change before `ujust` can download these assets.
+The names match PR #25 (`keel-docker`, `keel-k3s`, `keel-kubeadm`, `keel-tailscale`, `keel-netbird`) and `scripts/sysext/build.sh`.
+
+### Installer flags in the VM tests
+
+`smoke-vm.sh` and `sysext-vm-test.sh` no longer pass `--with-firstboot`: the base image (PR #27) ships `keel-first-user`. The variable `KEEL_INSTALLER_EXTRA_ARGS` (a repository variable, passed to both workflows, default empty) adds flags to `installer/build.sh qcow2`. Set it to `--with-firstboot` to test an image without `keel-first-user`.
 
 ## Retention
 
@@ -143,7 +163,9 @@ Every `uses:` is a full commit SHA with a version comment. `scripts/ci/check-pin
 | `tuna-os/bst-ci` | `2daee3ba91e6bbbd274fe3ceaeb028011b9d8e14` | `build.yml` `uses:` and `BST_CI_COMMIT`, Justfile `bst_ci_commit` |
 | bst2 container | digest `sha256:ca6001c4...5196cc` | `build.yml`, `sysext.yml`, Justfile |
 
-The bst-ci pin is the one in the Justfile and in `tuna-os/bst-image-template`, so the multirunner and `chunkify.sh` come from the same commit. `check-pins.sh` fails when the three copies differ. bst-ci has newer commits (latest checked: `2daee3ba91e6bbbd274fe3ceaeb028011b9d8e14`). Move all three copies in one commit.
+The bst-ci pin is the one in the Justfile and in `tuna-os/bst-image-template`, so the multirunner and `chunkify.sh` come from the same commit. `check-pins.sh` fails when the three copies differ. Move all copies in one commit (the Justfile, `BST_CI_COMMIT`, the `uses:` line, this table).
+
+The pin moved from `259a0db3` to `2daee3ba` after reading the bst-ci diff. No input of `multirunner-build.yml` was renamed or removed (new optional ones: `prune_public_cached`, `core_runner_label`, `extra_final_targets`). `chunkify.sh` keeps `[options] <image_ref>` and `--project-dir` (it gained `--oci-dir`, `--output-oci`, `--compressed`, `--version-id`, `--remove`, `--label`, `--variant`), so the Justfile `chunkify` recipe is unchanged. `build_final` changed: the plan's key lists come from the `plan_artifact` output (a plan of about 1,100 elements overflows `element_keys`), and the stage archives are restored from `cache_refs` and `cache_tag` (a branch other than the default writes under `ref-<hash>`).
 
 Renovate is app-managed and unchanged. Its `github-actions` manager bumps the SHA pins that have a version comment, including the reusable workflow `uses:` lines. The `BST_CI_COMMIT` env value, the Justfile `bst_ci_commit` and the bst2 digests are not `uses:` lines. Bumping them needs a custom regex manager in `renovate.json`. That config is not added here; `check-pins.sh` makes a partial bump fail in CI instead.
 
@@ -160,6 +182,7 @@ Workflows default to `permissions: {}`. Per job:
 | `build_final` | `contents: read`, `packages: write` |
 | `sign` | `contents: read`, `packages: write`, `id-token: write`, `attestations: write` |
 | `scan` | `contents: read`, `packages: read`, `actions: read`, `security-events: write` |
+| `copy` | `contents: read`, `packages: write`, `pull-requests: read`, `statuses: read`, `actions: read`, `attestations: read` |
 | `release` | `contents: write`, `actions: read`, `packages: read` |
 | `promote` | `contents: write`, `pull-requests: write`, `statuses: write` |
 | `smoke`, `vm-test` | `contents: read`, `packages: read` |
@@ -167,29 +190,29 @@ Workflows default to `permissions: {}`. Per job:
 | sysext `publish` | `contents: write` |
 | `cleanup` | `packages: write` |
 
-Optional repository variables: `KEEL_RUNNER`, `KEEL_RUNNER_ARM`, `KEEL_PROMOTE_SCHEDULE`, `KEEL_CLEANUP_LIVE`, `KEEL_SYSEXT_PUBLISH_UNTESTED`.
+Optional repository variables: `KEEL_RUNNER`, `KEEL_RUNNER_ARM`, `KEEL_PROMOTE_SCHEDULE`, `KEEL_CLEANUP_LIVE`, `KEEL_SYSEXT_PUBLISH_UNTESTED`, `KEEL_INSTALLER_EXTRA_ARGS`.
 
 ## Repository settings the owner must change
 
-These need admin rights. Nothing in this PR changes them.
+These need admin rights. The default branch rename (`main` to `testing`) and the creation of `stable` are done. Still needed:
 
-1. Rename the default branch `main` to `testing`, then create `stable` from it (issue #2). The workflows trigger on those two names.
-2. Branch protection or rulesets:
+1. Branch protection or rulesets:
    - `testing`: require a pull request, require the checks `build` (from `build.yml`), `lint` (from `ci-lint.yml`) and the PR title check, block force pushes and deletion.
-   - `stable`: require a pull request, require the status `keel/promotion-gate`, block force pushes and deletion, allow no direct pushes. Do not enable "require branches to be up to date" if it blocks the promotion branch, which is rebuilt on `stable`.
-3. Settings, Actions, General: set "Workflow permissions" to read-only, and tick "Allow GitHub Actions to create and approve pull requests" (`promote.yml` opens the PR).
-4. GHCR package `keel`: after the first push, set visibility to Public (installed systems pull without credentials; `build_final` warns while it is private). Link it to the repository and keep the repository's access at Write, under Package settings, "Manage Actions access". If the package exists already from a manual push, add the repository there, or `GITHUB_TOKEN` pushes fail.
-5. Security: enable code scanning if the repository is private and `scan` should upload SARIF. Public repositories have it.
-6. Optional: set the repository variables above.
+   - `stable`: require a pull request, require the status `keel/promotion-gate`, block force pushes and deletion, allow no direct pushes. A direct push would have no gated digest, and the `copy` job would fail on it. Do not enable "require branches to be up to date" if it blocks the promotion branch, which is rebuilt on `stable`.
+2. Settings, Actions, General: set "Workflow permissions" to read-only, and tick "Allow GitHub Actions to create and approve pull requests" (`promote.yml` opens the PR).
+3. GHCR package `keel`: after the first push, set visibility to Public (installed systems pull without credentials; `build_final` warns while it is private) and link it to the repository, keeping the repository's access at Write under Package settings, "Manage Actions access". The `copy` job needs that Write access to tag.
+4. Security: enable code scanning if the repository is private and `scan` should upload SARIF.
+5. Optional: set the repository variables above.
 
 ## How to rerun
 
 | Need | Command |
 |---|---|
-| Rebuild a branch | `gh workflow run build.yml --ref testing` (or `stable`). Add `-f push_image=false` for a build without a push. |
+| Rebuild testing | `gh workflow run build.yml --ref testing`. Add `-f push_image=false` for a build without a push. |
+| Redo the copy to stable | `gh workflow run build.yml --ref stable` (needs the merged promotion PR of the stable tip) |
 | Re-run failed jobs | `gh run rerun <run id> --failed`. `build_final` computes the tags again, so a re-run after a successful push gets the next `.N` tag. |
 | Open or refresh the promotion PR | `gh workflow run promote.yml --ref testing` |
-| Redo a stable release | `gh workflow run release.yml -f tag=stable-YYYYMMDD -f run_id=<build run id>` |
+| Redo a stable release | `gh workflow run release.yml -f tag=stable-YYYYMMDD -f run_id=<testing build run id>` |
 | One sysext, published | `gh workflow run sysext.yml --ref stable -f only=keel-docker -f publish=true` |
 | Smoke test an image | `gh workflow run smoke-test.yml -f image=ghcr.io/huntedraven7/keel:testing` |
 | Prune images, dry run | `gh workflow run cleanup.yml` |
@@ -197,12 +220,12 @@ These need admin rights. Nothing in this PR changes them.
 
 ## What is verified
 
-Checked on a workstation: `actionlint` 1.7.12 passes on every workflow; every file parses as YAML and `sysexts.json` as JSON; shellcheck passes on `scripts/ci/*.sh`; the script tests pass (tags, change detection, promotion branch rebuild against a scratch repository, sysext matrix, packing into squashfs, publishing against a stub `gh`); every `uses:` SHA resolves through the GitHub API and the version comment points at it; every `with:` key exists in the pinned `action.yml` or reusable workflow, and no required input is missing.
+Static checks, run on a workstation (nothing was built there, by the owner's instruction): `actionlint` 1.7.12 passes on every workflow; `sysexts.json` parses; shellcheck passes on `scripts/ci/*.sh`; the script tests pass (tags, change detection including the stable copy rule, promotion branch rebuild, promotion digest lookup against a stub `gh`, sysext matrix and element paths, packing, publishing against a stub `gh`); `check-pins.sh` passes; every `uses:` SHA resolves through the GitHub API and every `with:` key exists in the pinned `action.yml` or reusable workflow.
 
-Not run, because it needs GitHub or hardware: any workflow run; the bst-ci multirunner on `ubuntu-26.04` (bst-ci defaults to 24.04); `just export` and `just chunkify` on a hosted runner; keyless signing, attestations and the `.sig` assertion; Trivy upload; `promote.yml` PR creation and `render-*` output; `create-release`; `ghcr-cleanup`; the VM tests (they need PR #25, PR #26, the sysext elements and a pushed `:testing` image); the aarch64 jobs.
+Unverified, left to CI: any workflow run. By job: `build.yml` `multirunner` and `build_final` (the new bst-ci pin, `plan_artifact` and `cache_refs` handling, `just export`, `just chunkify`, `just lint`, push), `sign` (keyless signing, attestations), `scan`, `copy` (`oras tag` with `GITHUB_TOKEN`, `gh attestation verify` flags and the SPDX predicate type, `cosign verify` on the stable tag), `release`, `promote.yml` (PR creation, the status description with the digest), `smoke-test.yml` and sysext `vm-test` (they need PR #26 and a pushed image), sysext `build` (needs the elements of PR #28 and #29), `cleanup.yml`. The pull request build jobs show most of this on PR #30 once the owner reads them.
 
 Known gaps:
 
-- The image is built for x86_64 only. aarch64 needs a second `multirunner` call with `arch: aarch64`, a build job on `ubuntu-26.04-arm`, arch-suffixed tags and `bootc-build/create-manifest`. Not done here.
-- The sysext element paths in `sysexts.json` are assumptions.
-- The `:stable` build compiles from the cache again instead of copying the tested `:testing` digest, as ADR 0004 says. Dakota copies the digest. That would make `:stable` the exact tested image, and is worth a later ADR.
+- The image is built for x86_64 only. aarch64 base builds stay deferred (issue #35). aarch64 sysexts are built without VM tests.
+- The elements of PR #29 write `extension-release.docker`, not `.keel-docker` (see the sysext element contract).
+- The first promotion needs a gated PR. A direct push to `stable` fails the `copy` job.

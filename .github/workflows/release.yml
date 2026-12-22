@@ -2,9 +2,10 @@ name: release
 
 # Creates the GitHub Release for a stable image: SBOM diff against the previous
 # release, supply-chain notes and verification commands (create-release from
-# projectbluefin/actions). build.yml calls it after every signed stable push.
-# To redo one by hand, dispatch it with the dated stable tag and the run id of
-# the build that made it (the SBOM is that run's `sbom-keel` artifact).
+# projectbluefin/actions). build.yml calls it after it copied a tested digest to
+# :stable. The SBOM is the `sbom-keel` artifact of the testing run that built
+# that digest (run_id). To redo a release by hand, dispatch it with the dated
+# stable tag and that run id.
 #
 # generate-release-notes (git-cliff) is not used: it needs a v1.2.3 style tag
 # and a cliff.toml, and the stable tags here are stable-YYYYMMDD(.N).
@@ -25,7 +26,11 @@ on:
         type: string
         required: true
       target_sha:
-        description: Commit the image was built from
+        description: Commit the release tag points at (the promotion commit on stable)
+        type: string
+        required: true
+      run_id:
+        description: Id of the testing build.yml run that holds the sbom-keel artifact
         type: string
         required: true
   workflow_dispatch:
@@ -35,7 +40,7 @@ on:
         type: string
         required: true
       run_id:
-        description: Id of the build.yml run that pushed that tag (it holds the sbom-keel artifact)
+        description: Id of the testing build.yml run that built the image (it holds the sbom-keel artifact)
         type: string
         required: true
 
@@ -83,15 +88,7 @@ jobs:
             echo "sha=${sha}"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Download the SBOM (this run)
-        if: github.event_name != 'workflow_dispatch'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: sbom-keel
-          path: sbom
-
-      - name: Download the SBOM (earlier run)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Download the SBOM
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: sbom-keel
@@ -120,5 +117,5 @@ jobs:
               {"sbom_name": "bootc", "label": "bootc"},
               {"sbom_name": "podman", "label": "Podman"}
             ]
-          cert-identity-regexp: ^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/(testing|stable)$
+          cert-identity-regexp: ^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/testing$
           github-token: ${{ secrets.GITHUB_TOKEN }}

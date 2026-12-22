@@ -10,6 +10,9 @@
 # exist in the checkout, so the workflow skips cleanly until the installer is
 # merged. `run` needs root (sudo), podman, qemu-img, qemu-system-x86_64, ssh and
 # an accessible /dev/kvm; the image must be pullable by root (podman login).
+# KEEL_INSTALLER_EXTRA_ARGS adds flags to `installer/build.sh qcow2`. It is empty
+# by default: the base image ships keel-first-user (PR #27), so --with-firstboot
+# is not passed. Set it to --with-firstboot to test an image without it.
 # The SSH key pair is generated per run and never leaves the runner.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -35,8 +38,10 @@ case ${1:-} in
         work=$(mktemp -d)
         trap 'sudo rm -rf "$work"' EXIT
         ssh-keygen -q -t ed25519 -N '' -C keel-ci -f "$work/key"
+        # shellcheck disable=SC2206 # word splitting of the flag list is intended
+        extra=(${KEEL_INSTALLER_EXTRA_ARGS:-})
         sudo "./$build" qcow2 --image "$image" --fs xfs --out "$work/out" \
-            --user keel-ci --ssh-key-file "$work/key.pub" --with-firstboot
+            --user keel-ci --ssh-key-file "$work/key.pub" "${extra[@]}"
         KEEL_SMOKE_REQUIRED=1 "./$smoke" "$work/out/keel-xfs.qcow2" keel-ci "$work/key" xfs
         ;;
     *)

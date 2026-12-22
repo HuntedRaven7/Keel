@@ -8,14 +8,17 @@
 #
 # Output (KEY=VALUE, fit for $GITHUB_OUTPUT):
 #   build=true|false    run the BuildStream build and the image jobs
-#   push=true|false     push the image to GHCR and sign it
-#   channel=testing|stable|   the tag channel; empty when nothing is pushed
+#   push=true|false     push the image to GHCR and sign it (testing only)
+#   promote=true|false  copy the tested :testing digest to :stable (no build)
+#   channel=testing|stable|   the tag channel; empty when nothing is pushed or promoted
 #
 # Rules:
 #   pull_request                      build when a build input changed, never push
 #   push to testing                   build when a build input changed, push
-#   push to stable                    always build (stable must carry its own image), push
-#   workflow_dispatch on testing or stable   always build, push unless PUSH_IMAGE=false
+#   push to stable                    never build: :stable is a copy of the tested
+#                                     :testing digest (docs/ci-pipeline.md), promote
+#   workflow_dispatch on testing      always build, push unless PUSH_IMAGE=false
+#   workflow_dispatch on stable       no build, promote unless PUSH_IMAGE=false
 #   workflow_dispatch elsewhere       always build, never push
 set -euo pipefail
 
@@ -34,7 +37,7 @@ build=true
 case $event in
     pull_request | push)
         if [[ $event == push && $ref == stable ]]; then
-            build=true
+            build=false
         elif [[ -z $base || $base =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
             echo "changed.sh: no usable base commit; building" >&2
         elif names=$(git diff --name-only "$base" "$head") && grep -Eq "$inputs_re" <<<"$names"; then
@@ -43,17 +46,20 @@ case $event in
             build=false
         fi
         ;;
-    workflow_dispatch) build=true ;;
+    workflow_dispatch) [[ $ref == stable ]] && build=false || build=true ;;
     *) echo "changed.sh: unexpected event $event" >&2; exit 2 ;;
 esac
 
-push=false
+push=false promote=false
 case $event in
     push) [[ -n $channel ]] && push=true ;;
     workflow_dispatch) [[ -n $channel && ${PUSH_IMAGE:-true} != false ]] && push=true ;;
 esac
-[[ $push == true ]] || channel=""
+# A push to stable copies an image; only testing builds and pushes one.
+if [[ $push == true && $channel == stable ]]; then push=false promote=true; fi
+[[ $push == true || $promote == true ]] || channel=""
 
 echo "build=$build"
 echo "push=$push"
+echo "promote=$promote"
 echo "channel=$channel"

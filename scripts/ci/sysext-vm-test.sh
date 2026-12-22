@@ -16,6 +16,10 @@
 #    check_level on the extension for both levels: it must accept the matching
 #    one and refuse the other.
 #
+# KEEL_INSTALLER_EXTRA_ARGS adds flags to `installer/build.sh qcow2`; empty by
+# default because the base image ships keel-first-user (PR #27). Set it to
+# --with-firstboot to test an image that lacks it.
+#
 # Skips (exit 0, "SKIP: ...") when the installer, /dev/kvm or qemu is missing,
 # unless KEEL_SYSEXT_TEST_REQUIRED=1. Needs sudo, podman, qemu-img, ssh, jq.
 set -euo pipefail
@@ -50,8 +54,10 @@ ok() { echo "ok: $*"; }
 
 ssh-keygen -q -t ed25519 -N '' -C keel-ci -f "$work/key"
 echo "==> building the qcow2 from $image"
+# shellcheck disable=SC2206 # word splitting of the flag list is intended
+extra=(${KEEL_INSTALLER_EXTRA_ARGS:-})
 sudo installer/build.sh qcow2 --image "$image" --fs xfs --out "$work/out" \
-    --user keel-ci --ssh-key-file "$work/key.pub" --with-firstboot
+    --user keel-ci --ssh-key-file "$work/key.pub" "${extra[@]}"
 qemu-img create -q -f qcow2 -b "$work/out/keel-xfs.qcow2" -F qcow2 "$work/overlay.qcow2"
 
 port=$((20000 + RANDOM % 20000))

@@ -13,6 +13,7 @@
 # disagree with the metadata. If ARCHITECTURE is set it must match ARCH.
 #
 # The .sha256 file is "<hex>  <asset>", the form that ujust (PR #25) checks.
+# Environment: SYSEXT_LEVEL (optional) must equal the file's value when set.
 # Output (KEY=VALUE): file=<path> level=<level> sha256=<hex>
 set -euo pipefail
 
@@ -51,6 +52,8 @@ get() { sed -n "s/^$1=//p" "$tmp/release" | head -n 1 | sed -e 's/^"//' -e 's/"$
 level=$(get SYSEXT_LEVEL)
 [[ -n $level ]] || die "extension-release.$name has no SYSEXT_LEVEL"
 [[ $level =~ ^[A-Za-z0-9._-]+$ ]] || die "unexpected SYSEXT_LEVEL '$level'"
+# CI exports SYSEXT_LEVEL (the host's level, 26.08); a skewed element is refused.
+[[ -z ${SYSEXT_LEVEL:-} || $SYSEXT_LEVEL == "$level" ]] || die "extension-release.$name has SYSEXT_LEVEL=$level but the job expects $SYSEXT_LEVEL"
 got_arch=$(get ARCHITECTURE)
 [[ -z $got_arch || $got_arch == "$want_arch" ]] || die "ARCHITECTURE=$got_arch but the job builds $arch ($want_arch)"
 

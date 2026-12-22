@@ -3,10 +3,14 @@ name: build
 # Builds the Keel image (oci/keel.bst), rechunks it, pushes it to
 # ghcr.io/huntedraven7/keel, signs it and scans it. See docs/ci-pipeline.md.
 #
-#   push to testing   :testing and :testing-YYYYMMDD(.N)
-#   push to stable    :stable  and :stable-YYYYMMDD(.N)
+#   push to testing   builds; :testing and :testing-YYYYMMDD(.N)
+#   push to stable    does NOT build. Copies the :testing digest that the promotion
+#                     gate verified and smoke-tested to :stable and :stable-YYYYMMDD(.N)
+#                     (same digest, so the signature and attestations carry over),
+#                     verifies it again, then creates the GitHub Release.
 #   pull request      builds when build inputs changed; nothing is pushed or signed
-#   workflow_dispatch builds the selected branch; pushes only on testing or stable
+#   workflow_dispatch on testing: builds and pushes; on stable: copies as a push does;
+#                     elsewhere: builds only
 #
 # Pull requests from forks are not built (the build needs packages: write).
 
@@ -18,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       push_image:
-        description: "Push, sign and scan the image (only takes effect on testing or stable)"
+        description: "On testing: push, sign and scan the image. On stable: copy the promoted digest to :stable. Ignored elsewhere."
         type: boolean
         default: true
 
@@ -47,6 +51,7 @@ jobs:
     outputs:
       build: ${{ steps.decide.outputs.build }}
       push: ${{ steps.decide.outputs.push }}
+      promote: ${{ steps.decide.outputs.promote }}
       channel: ${{ steps.decide.outputs.channel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -346,8 +351,8 @@ jobs:
           digest: ${{ needs.build_final.outputs.digest }}
           image-name: keel
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          # Only this workflow, on testing or stable, may have signed the image.
-          certificate-identity-regexp: ^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/(testing|stable)$
+          # Only this workflow, on testing, signs an image. :stable is a copy of one.
+          certificate-identity-regexp: ^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/testing$
 
       # sign-and-publish keeps going when the SBOM or an attestation fails;
       # an unsigned image must still fail the run.
@@ -356,13 +361,14 @@ jobs:
           SIGNED: ${{ steps.sign.outputs.image-signed }}
         run: '[ "$SIGNED" = true ] || { echo "::error::image was not signed"; exit 1; }'
 
+      # The release of :stable (days or weeks later) takes the SBOM of the
+      # testing run that built the image; copy finds it by the image's commit.
       - name: Upload the SBOM
-        if: needs.changes.outputs.channel == 'stable'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom-keel
           path: sbom_out/keel/sbom.json
-          retention-days: 30
+          retention-days: 90
           if-no-files-found: error
 
   scan:
@@ -389,25 +395,182 @@ jobs:
           severity-threshold: CRITICAL
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+  # :stable is a copy of the :testing digest that the promotion gate verified and
+  # smoke-tested, not a rebuild. Nothing is built here, and the digest does not
+  # change, so the cosign signature and the attestations (stored by digest) stay valid.
+  copy:
+    name: Copy the tested digest to stable
+    needs: changes
+    if: needs.changes.outputs.promote == 'true'
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # tag the digest as :stable
+      pull-requests: read # find the merged promotion PR
+      statuses: read # the promotion gate and its digest
+      actions: read # find the testing run that holds the SBOM
+      attestations: read # verify the attestations again
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+      digest: ${{ steps.resolve.outputs.digest }}
+      dated_tag: ${{ steps.tags.outputs.dated_tag }}
+      sbom_run_id: ${{ steps.sbom.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Image name
+        id: name
+        run: |
+          repo=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${repo%%/*}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Install ORAS
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+
+      - name: Install skopeo if the runner lacks it
+        run: command -v skopeo >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq skopeo; }
+
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | oras login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+
+      # The digest that the gate recorded when it verified and smoke-tested it.
+      # A commit that no gated promotion PR merged has none, and the job fails.
+      - name: Find the promoted digest
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/ci/promotion-digest.sh "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+
+      # The image must be the one built from the tree that stable now holds.
+      - name: Check that the digest matches this commit
+        id: revision
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.resolve.outputs.digest }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          rev=$(skopeo inspect --no-tags --creds "${GITHUB_ACTOR}:${GITHUB_TOKEN}" "docker://${IMAGE}@${DIGEST}" \
+            | jq -r '.Labels["org.opencontainers.image.revision"] // empty')
+          [[ $rev =~ ^[0-9a-f]{40}$ ]] || { echo "::error::${IMAGE}@${DIGEST} has no revision label"; exit 1; }
+          git cat-file -e "${rev}^{commit}" || { echo "::error::the image's commit ${rev} is not in this repository"; exit 1; }
+          if [ "$(git rev-parse "${rev}^{tree}")" != "$(git rev-parse "${GITHUB_SHA}^{tree}")" ]; then
+            echo "::error::the image was built from ${rev}, whose tree differs from stable (${GITHUB_SHA}). Run the promote workflow again."
+            exit 1
+          fi
+          echo "revision=${rev}" >> "$GITHUB_OUTPUT"
+
+      # Verify before tagging, so an unsigned digest never becomes :stable.
+      - name: Verify the signature and attestations
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.resolve.outputs.digest }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cosign verify \
+            --certificate-identity-regexp '^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/testing$' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "${IMAGE}@${DIGEST}" > /dev/null
+          # SLSA build provenance: required.
+          gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/build.yml" > /dev/null
+          # SBOM attestation: sign-and-publish skips it above 16 MB, so a miss warns.
+          if ! gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/build.yml" \
+              --predicate-type https://spdx.dev/Document/v2.3 > /dev/null; then
+            echo "::warning title=No SBOM attestation::${IMAGE}@${DIGEST} has no verifiable SPDX attestation"
+          fi
+
+      - name: Compute tags
+        id: tags
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/ci/tags.sh --channel stable --image "$IMAGE" | tee -a "$GITHUB_OUTPUT"
+
+      # `oras tag` adds tags to the manifest that is already in the registry.
+      # Nothing is pulled or pushed, so the digest cannot change.
+      - name: Tag the digest as stable
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.resolve.outputs.digest }}
+          DEFAULT_TAG: ${{ steps.tags.outputs.default_tag }}
+          DATED_TAG: ${{ steps.tags.outputs.dated_tag }}
+        run: |
+          set -euo pipefail
+          oras tag "${IMAGE}@${DIGEST}" "$DEFAULT_TAG" "$DATED_TAG"
+          for t in "$DEFAULT_TAG" "$DATED_TAG"; do
+            got=$(oras resolve "${IMAGE}:${t}")
+            [ "$got" = "$DIGEST" ] || { echo "::error::${IMAGE}:${t} is ${got}, expected ${DIGEST}"; exit 1; }
+          done
+          {
+            echo "### Promoted"
+            echo "\`${IMAGE}@${DIGEST}\` is now \`:${DEFAULT_TAG}\` and \`:${DATED_TAG}\` (copied, not rebuilt)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The signature is by digest, so it applies to the new tags. Check it
+      # through the tag a user pulls.
+      - name: Verify the stable tag
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DATED_TAG: ${{ steps.tags.outputs.dated_tag }}
+        run: |
+          set -euo pipefail
+          for t in stable "$DATED_TAG"; do
+            cosign verify \
+              --certificate-identity-regexp '^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/testing$' \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "${IMAGE}:${t}" > /dev/null
+          done
+
+      # The SBOM is an artifact of the testing run that built this commit.
+      - name: Find the SBOM of the build
+        id: sbom
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REVISION: ${{ steps.revision.outputs.revision }}
+        run: |
+          set -euo pipefail
+          for id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml --branch testing \
+              --commit "$REVISION" --status success --limit 10 --json databaseId --jq '.[].databaseId'); do
+            n=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/artifacts" \
+              --jq '[.artifacts[] | select(.name == "sbom-keel" and (.expired | not))] | length')
+            if [ "$n" -gt 0 ]; then echo "run_id=${id}" >> "$GITHUB_OUTPUT"; exit 0; fi
+          done
+          echo "::error::no testing run of ${REVISION} has an unexpired sbom-keel artifact (kept 90 days). The image is tagged; create the release by hand with release.yml."
+          exit 1
+
   release:
     name: GitHub Release
-    needs: [changes, build_final, sign]
-    if: ${{ !cancelled() && needs.sign.result == 'success' && needs.changes.outputs.channel == 'stable' }}
+    needs: [changes, copy]
+    if: ${{ !cancelled() && needs.copy.result == 'success' }}
     permissions:
       contents: write
       actions: read
       packages: read
     uses: ./.github/workflows/release.yml
     with:
-      image: ${{ needs.build_final.outputs.image }}
-      digest: ${{ needs.build_final.outputs.digest }}
-      tag: ${{ needs.build_final.outputs.dated_tag }}
+      image: ${{ needs.copy.outputs.image }}
+      digest: ${{ needs.copy.outputs.digest }}
+      tag: ${{ needs.copy.outputs.dated_tag }}
       target_sha: ${{ github.sha }}
+      run_id: ${{ needs.copy.outputs.sbom_run_id }}
 
   # One check that always runs, for branch protection. Skipped jobs pass.
   build-gate:
     name: build
-    needs: [changes, multirunner, build_final, sign, scan, release]
+    needs: [changes, multirunner, build_final, sign, scan, copy, release]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -9,9 +9,15 @@ ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 
 # The committed file lists the names the sysext branches use.
-want="keel-docker keel-k3s keel-kubernetes keel-netbird keel-tailscale"
+want="keel-docker keel-k3s keel-kubeadm keel-netbird keel-tailscale"
 got=$(jq -r '.sysexts[].name' "$here/sysexts.json" | sort | tr '\n' ' ' | sed 's/ $//')
 [[ $got == "$want" ]] && ok "sysexts.json names" || bad "sysexts.json names: $got"
+
+# The element paths are the real ones: elements/sysext/<name>.bst for every name.
+bad_paths=$(jq -r '.sysexts[] | select(.element != "sysext/" + .name + ".bst") | .name' "$here/sysexts.json")
+[[ -z $bad_paths ]] && ok "element paths are sysext/<name>.bst" || bad "element paths: $bad_paths"
+# The old names are gone.
+if jq -e '.sysexts[] | select(.name == "keel-kubernetes" or .name == "k3s" or .name == "kubernetes")' "$here/sysexts.json" >/dev/null; then bad "old sysext name still listed"; else ok "no keel-kubernetes"; fi
 
 # With no elements present every entry is skipped and the matrix is empty.
 out=$("$here/sysext-matrix.sh" --root "$tmp")
@@ -26,7 +32,7 @@ m=$(sed -n 's/^matrix=//p' <<<"$out")
 [[ $(jq -c '[.include[] | select(.arch == "aarch64") | .vm_test] | unique' <<<"$m") == '[false]' ]] && ok "no VM test on aarch64" || bad "vm_test aarch64"
 [[ $(jq -c '[.include[] | select(.arch == "x86_64") | .vm_test] | unique' <<<"$m") == '[true]' ]] && ok "VM test on x86_64" || bad "vm_test x86_64"
 [[ $(sed -n 's/^vm_matrix=//p' <<<"$out" | jq -c '[.include[] | .arch] | unique') == '["x86_64"]' ]] && ok "vm_matrix is x86_64 only" || bad "vm_matrix"
-[[ $(sed -n 's/^skipped=//p' <<<"$out") == "keel-tailscale keel-netbird keel-kubernetes" ]] && ok "missing elements are listed" || bad "skipped: $out"
+[[ $(sed -n 's/^skipped=//p' <<<"$out") == "keel-tailscale keel-netbird keel-kubeadm" ]] && ok "missing elements are listed" || bad "skipped: $out"
 
 out=$("$here/sysext-matrix.sh" --root "$tmp" --only keel-k3s)
 [[ $(sed -n 's/^count=//p' <<<"$out") == 2 ]] && ok "--only" || bad "--only: $out"

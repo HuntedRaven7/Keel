@@ -16,7 +16,7 @@ exit 0
 S
 chmod +x "$tmp/bin/gh"
 export STUB_LOG="$tmp/log" PATH="$tmp/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_SHA=abc GH_TOKEN=x
-for f in keel-docker-26.08-x86_64.raw keel-docker-26.08-aarch64.raw keel-k3s-26.08-x86_64.raw keel-docker-27.01-x86_64.raw; do
+for f in keel-docker-26.08-x86_64.raw keel-docker-26.08-aarch64.raw keel-k3s-26.08-x86_64.raw keel-kubeadm-26.08-aarch64.raw keel-docker-27.01-x86_64.raw; do
     echo "$f" >"$tmp/dist/$f"
     (cd "$tmp/dist" && sha256sum "$f" >"$f.sha256")
 done
@@ -26,6 +26,7 @@ grep -q 'release create sysext-26.08 ' "$tmp/log" && grep -q 'release create sys
 grep -q -- '--latest=false' "$tmp/log" && ok "not marked latest" || bad "latest"
 up=$(grep 'release upload sysext-26.08' "$tmp/log")
 grep -q 'keel-k3s-26.08-x86_64.raw.sha256' <<<"$up" && ok "sha256 uploaded with the image" || bad "sha256 upload"
+grep -q 'keel-kubeadm-26.08-aarch64.raw.sha256' <<<"$up" && ok "keel-kubeadm uploaded" || bad "keel-kubeadm upload"
 up=$(grep 'release upload sysext-27.01' "$tmp/log")
 grep -q 'keel-k3s' <<<"$up" && bad "levels mixed up" || ok "levels stay apart"
 

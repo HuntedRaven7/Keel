@@ -76,4 +76,8 @@ jobs:
         if: steps.check.outputs.available == 'true'
         env:
           IMAGE: ${{ inputs.image }}
+          # Extra flags for installer/build.sh qcow2. Empty: the base image ships
+          # keel-first-user (PR #27). Set the variable to --with-firstboot for an
+          # image that lacks it.
+          KEEL_INSTALLER_EXTRA_ARGS: ${{ vars.KEEL_INSTALLER_EXTRA_ARGS }}
         run: scripts/ci/smoke-vm.sh run "$IMAGE"
