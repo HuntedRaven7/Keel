@@ -48,6 +48,15 @@ variables:
 
 config:
   commands:
+    # The identity in os-release and the OCI labels comes from the project
+    # option image_variant, which the base image already carries. Without it
+    # the image would say "keel" while it is keel-nvidia.
+    - |
+      if [ "%{image-variant}" != keel-nvidia ]; then
+        echo "FATAL: build this image with --option image_variant keel-nvidia (just build-nvidia does)" >&2
+        exit 1
+      fi
+
     # Dakota's NVIDIA driver element downloads the x86_64 installer only.
     - |
       if [ "%{arch}" != x86_64 ]; then

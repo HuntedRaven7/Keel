@@ -23,11 +23,17 @@ FROM ${BASE}
 # passes it (OCI_IMAGE_VERSION, default: the build date, YYYYMMDD).
 ARG IMAGE_VERSION=0
 
+# Title and description of the image. The defaults are the plain image's. `just
+# export` passes the values of the BuildStream image's own labels, so the NVIDIA
+# image (project option image_variant) keeps its title.
+ARG IMAGE_TITLE="Keel"
+ARG IMAGE_DESCRIPTION="A headless homelab server image, as simple as Ubuntu"
+
 # Static labels also live in oci/keel-base.bst (build-oci). They are repeated
 # here because --squash-all keeps the labels of this file, and so a Containerfile
 # build alone yields a complete label set.
-LABEL org.opencontainers.image.title="Keel" \
-      org.opencontainers.image.description="A headless homelab server image, as simple as Ubuntu" \
+LABEL org.opencontainers.image.title="${IMAGE_TITLE}" \
+      org.opencontainers.image.description="${IMAGE_DESCRIPTION}" \
       org.opencontainers.image.vendor="HuntedRaven7" \
       org.opencontainers.image.url="https://github.com/HuntedRaven7/Keel" \
       org.opencontainers.image.source="https://github.com/HuntedRaven7/Keel" \

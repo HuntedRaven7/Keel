@@ -27,7 +27,7 @@ Status: assembled and linted without a GPU; never booted on hardware. See "What 
 boot layer that `oci/keel.bst` appends. Dakota builds its own boot layer the same way.
 
 ```
-oci/keel-base.bst                  root file system, identical to the plain image
+oci/keel-base.bst                  root file system of the plain image, with the keel-nvidia identity
   + nvidia/overlay.bst             one top layer:
       dakota.bst:oci/layers/boot.bst   kernel, initramfs (the plain image's boot layer)
       nvidia/signed-modules.bst        nvidia, nvidia-modeset, nvidia-drm, nvidia-uvm, nvidia-peermem
@@ -38,6 +38,34 @@ oci/keel-base.bst                  root file system, identical to the plain imag
         config.bst                     kargs, modprobe, units (files/nvidia/config)
         mok-cert.bst                   the signing certificate for `mokutil --import`
 ```
+
+### Identity: `image_variant`
+
+The image says `keel-nvidia` where the plain image says `keel`, and it changes nothing else. The project option
+`image_variant` (`project.conf`, values `keel` and `keel-nvidia`, default `keel`) selects it. The elements that
+generate the files read it, so no overlay replaces `os-release` (Dakota's `finalize-overlay` rejects that):
+
+| Where | Plain image | NVIDIA image |
+| --- | --- | --- |
+| `IMAGE_ID`, `IMAGE_NAME` in `/usr/lib/os-release` | `keel` | `keel-nvidia` |
+| `IMAGE_REF` | `...ghcr.io/huntedraven7/keel` | `...ghcr.io/huntedraven7/keel-nvidia` |
+| `PRETTY_NAME` | `Keel` | `Keel (keel-nvidia)` |
+| `image-name`, `image-ref` in `image-info.json` | `keel`, `...keel` | `keel-nvidia`, `...keel-nvidia` |
+| OCI `title`, `description`, `ref.name` | `Keel`, `...keel:latest` | `Keel (keel-nvidia)`, `...keel-nvidia:latest` |
+| `ID` | `keel` | **`keel`** |
+| `SYSEXT_LEVEL` | `26.08` | **`26.08`** |
+
+`ID` and `SYSEXT_LEVEL` (`sysext-level` in `include/keel.yml`) are the same on purpose: a sysext built for
+`ID=keel` merges on both images. `bootc upgrade` follows the registry reference the machine was installed from,
+not `os-release`.
+
+Build the NVIDIA image with `--option image_variant keel-nvidia`. `just build-nvidia` and `just export-nvidia`
+do that, and they keep any `BST_FLAGS` you set. `oci/keel-nvidia.bst` fails at build time without the option.
+The option changes the cache key of `keel/os-release.bst` and of every element that stages it, so the two images
+share Dakota's elements and the packages but build their own stacks and `oci/keel-base.bst`. The plain image's
+`os-release` and `image-info.json` are byte-identical to those before the option existed.
+`just export` copies the title and description labels of the BuildStream image into the `Containerfile`
+(`IMAGE_TITLE`, `IMAGE_DESCRIPTION`), so the squashed image keeps them.
 
 `keel/extra.bst` stays empty. It feeds every image, so putting NVIDIA there would put the driver in
 the plain image. A later variant uses the same pattern: reuse `oci/keel-base.bst`, add one overlay
@@ -135,9 +163,9 @@ docker run --rm --device nvidia.com/gpu=all ubuntu nvidia-smi -L
 Keel has no SELinux policy, so Podman needs no `--security-opt=label=disable`. Add it if you run an
 SELinux policy of your own.
 
-**Docker.** Docker Engine has had CDI enabled by default since 28.3.0
+**Docker.** Docker Engine enables CDI by default since 28.3.0, so Docker 29 needs no setting
 ([dockerd reference](https://docs.docker.com/reference/cli/dockerd/)). It reads `/var/run/cdi` and
-`/etc/cdi` without any configuration, so the image ships none. `docker info` lists the CDI spec
+`/etc/cdi` without any configuration, so the image ships no `daemon.json` drop-in. `docker info` lists the CDI spec
 directories; if it does not, the engine is older than 28.3 and needs this in `/etc/docker/daemon.json`:
 
 ```json
@@ -185,10 +213,23 @@ accident; `git add -f` is the deliberate step. Until the `.crt` is committed, `n
 image do not build. For a local test build run `keygen.sh --local`; never enroll that certificate on
 a machine you care about.
 
-Rotation: modules carry one signature, and the kernel checks the last one. A new key therefore needs
-a transition image that ships both certificates (add the second `.der` to `mok-cert.bst`), a notice to
-enroll, and only then an image signed with the new key. Do not rotate silently: users who have not
-enrolled the new certificate lose the GPU on the next update.
+Tracking: issue #37 (key setup, rotation policy, GPU smoke tests).
+
+### Rotation
+
+Rotate only with a two-certificate transition. Modules carry one signature, so an image signed with a new
+key loads only on machines that already enrolled the new certificate. Never replace the key in one step.
+
+1. **Transition image.** Generate the new pair. Ship both certificates (add the second `.der` to
+   `mok-cert.bst`, for example `keel-nvidia-signing-next.der`), still sign the modules with the old key,
+   and announce it. Users run `ujust nvidia-mok` for the new file, or `mokutil --import` by hand.
+2. **Wait** until users have had time to update and enroll. There is no telemetry; decide by date.
+3. **Switch image.** Sign the modules with the new key (`KEEL_NVIDIA_SIGNING_KEY`, new `.crt`). Ship the new
+   certificate under the usual name and drop the old one.
+4. Machines that skipped step 1 lose the GPU modules on the update from step 3 (the plain kernel keeps
+   booting). They enroll the certificate and reboot.
+
+The `ujust` recipe takes a path, so the second certificate needs no change there.
 
 ### Enrolling (user)
 
@@ -208,31 +249,24 @@ nvidia-smi
 
 With Secure Boot off, no enrollment is needed.
 
+**MOK authorizes modules only.** Until issue #32 (sign `vmlinuz` and ship shim) lands, enrolling the
+certificate lets the kernel load the NVIDIA modules, and nothing more. Keel's `vmlinuz` and shim are not
+signed with it, so Secure Boot does not yet work end to end for Keel.
+
 ### Not solved here: the kernel itself
 
 Dakota's junction builds with `secure_boot_signing` off, so Keel's `vmlinuz` is unsigned and the plain
 `oci/keel.bst` image ships no shim chain. MOK enrollment lets the kernel accept the NVIDIA modules; it does
 not make firmware boot an unsigned kernel. Booting Keel under Secure Boot needs a signed kernel and a
 shim chain from the base image (#3) or the installer (#10), for example by signing `vmlinuz` with the
-same Keel key and shipping a shim. That is outside this PR. See "Known gaps".
+same Keel key and shipping a shim. That is tracked in issue #32 and is outside this PR. See "Known gaps".
 
-### `ujust nvidia-mok` (#11): follow-up for PR #25
+### `ujust nvidia-mok` (#11)
 
-Set the placeholder `nvidia_mok_key` to:
-
-```just
-nvidia_mok_key := "/usr/share/keel/secure-boot/keel-nvidia-signing.der"
-```
-
-In `files/just/60-keel-system.just`, lines 5 and 6 (the `# PLACEHOLDER` comment and the value). Also:
-
-- `files/just/lib/keel-nvidia-mok.sh`: the default `cert=` and the `/PLACEHOLDER/*` guard (about
-  lines 10 to 14) can go. The path check `^/[A-Za-z0-9._/-]+\.der$` accepts the new path.
-- When the file is absent, say so in terms of the image: "this is not the NVIDIA image" instead of
-  "certificate not found". The plain image does not ship the file.
-- `tests/ujust/run.sh`, if it relies on the placeholder message.
-- The script can use plain `mokutil --test-key`. Dakota's `--ignore-keyring` exists only because its
-  certificate is also built into the kernel; Keel's is not.
+The recipe from PR #25 defaults to `/usr/share/keel/secure-boot/keel-nvidia-signing.der`
+(`files/just/60-keel-system.just`, `nvidia_mok_key`; `files/just/lib/keel-nvidia-mok.sh`). `nvidia/mok-cert.bst`
+installs exactly that file, and `nvidia/overlay.bst` fails the build if it is missing. The plain image does not
+ship it.
 
 ## Troubleshooting
 
@@ -256,8 +290,13 @@ Handoff for the CI PR (#4). This PR changes no workflow.
   Matrix entry next to the base image: `bst_target: oci/keel-nvidia.bst`, `image_name: keel-nvidia`.
   `just build-nvidia` and `just export-nvidia` set `BST_TARGET` and `BUILD_IMAGE_NAME` and call
   `just build` and `just export`. Tags, cosign signing and testing-to-stable promotion are the base image's.
-- **Order:** build the plain image's graph first. `oci/keel-nvidia.bst` shares `oci/keel-base.bst` and
-  everything under it, so it adds only the elements in `elements/nvidia/` and the final assembly.
+- **Option:** every `bst` call for this target (build, show, artifact checkout) needs
+  `--option image_variant keel-nvidia`, as a global flag before the subcommand:
+  `BST_FLAGS="--no-interactive --config /src/buildstream-ci.conf --option image_variant keel-nvidia"`.
+  `just build-nvidia` adds it to `BST_FLAGS` (or to `--no-interactive` when unset). Without it the build fails.
+- **Order:** build the plain image's graph first. The NVIDIA image shares Dakota's elements and Keel's
+  packages with it. Its `keel/os-release.bst`, the stacks that stage it, Dakota's initramfs and boot layer and
+  `oci/keel-base.bst` have a different key (see "Identity"), so they build again for this target.
 - **Signing pass:** `nvidia/signed-modules.bst` and everything that depends on it (`nvidia/overlay.bst`,
   `oci/chunkah/keel-nvidia.bst`, `oci/keel-nvidia.bst`) must build in a local pass, as Dakota does:
   1. Pull everything else from the caches. Write the secret with `umask 077` to
@@ -268,24 +307,29 @@ Handoff for the CI PR (#4). This PR changes no workflow.
      buildtree of a failed build or a remote execution input would upload the private key to a CAS.
   4. Delete the key file when the step ends.
   The signed element has its own cache key, so the signing pass rebuilds only the signing, the overlay
-  and the assembly, which take minutes.
+  and the assembly, which take minutes. Build `oci/keel-base.bst` with the option in the normal pass.
 - **Smoke test:** a VM boot test cannot load the NVIDIA modules without a GPU. Check the image instead:
   `bootc container lint`, `modinfo -F signer` on `/usr/lib/modules/*/kernel/drivers/video/nvidia.ko.zst`
   equals the certificate's common name, `/usr/lib/bootc/kargs.d/10-nvidia.toml` exists, and
-  `nvidia-ctk --version` runs in the image. A GPU runner test is a separate decision.
+  `nvidia-ctk --version` runs in the image, and `/usr/lib/os-release` has `ID=keel`, `IMAGE_ID=keel-nvidia` and the
+  same `SYSEXT_LEVEL` as the plain image. CI has no GPU runner, so it stays static (issue #37). A GPU runner test
+  is a separate decision.
+- **Manual GPU checks** before a release, on a machine with a Turing or newer GPU, with Secure Boot off and on
+  (on: after `ujust nvidia-mok`, and only with a kernel that boots, see #32): `lsmod | grep nvidia`,
+  `nvidia-smi`, `nvidia-ctk cdi list`, `podman run --rm --device nvidia.com/gpu=all ubuntu nvidia-smi -L`,
+  `modinfo -F signer nvidia`, `mokutil --test-key /usr/share/keel/secure-boot/keel-nvidia-signing.der`,
+  `bootc upgrade --check`.
+- **Not touched here:** `.github/workflows` and `files/just`. The CI PR (#4) adds the matrix entry and the
+  option above.
 - **Before the first publish:** commit `keel-nvidia-signing.crt` and create the secret (see "One-time key setup").
 
 ## Known gaps
 
-- **Identity.** The image reports itself as the plain image. `/usr/lib/os-release`, `/usr/share/ublue-os/image-info.json`
-  (`image-name: keel`, `image-ref: ...ghcr.io/huntedraven7/keel`), the OCI `ref.name` annotation and the
-  `Containerfile` labels all say `keel`. Dakota's `finalize-overlay` refuses an overlay that replaces
-  `os-release`, and `oci/keel-base.bst` and the `Containerfile` take their names from `include/keel.yml`.
-  `bootc upgrade` follows the image the machine was installed from, so updates are not affected, but tools
-  that read `IMAGE_REF` would offer the wrong image. The fix is in the base: a variant-aware
-  `keel/os-release.bst` (for example per-target variables) and `ARG`s for the title and description in the
-  `Containerfile`. That belongs to PR #27's owner.
-- **Secure Boot of the kernel**: Keel's kernel is unsigned, see "Not solved here: the kernel itself".
+- **Secure Boot of the kernel**: Keel's kernel is unsigned, see "Not solved here: the kernel itself" (#32).
+- **Signing key setup, rotation and GPU smoke tests** are tracked in #37.
+- **The plain target with the NVIDIA option.** `oci/keel.bst` does not check `image_variant`. Building it with
+  `--option image_variant keel-nvidia` gives a plain image that says `keel-nvidia`. Use the option only for
+  `oci/keel-nvidia.bst`.
 - **Plymouth and simpledrm.** Dakota's kargs add `plymouth.use-simpledrm=1`. Keel has no Plymouth, so they are left out.
 
 ## What was and was not validated
@@ -309,10 +353,19 @@ branches (not committed), using a throwaway key from `keygen.sh --local`:
   `systemd-analyze verify` is clean for the four units; the sysusers file parses; the `modules.dep` pattern
   of upstream's CDI `ExecCondition` matches.
 - `shellcheck` on the scripts, `just --fmt --check`, the kargs file as TOML.
+- Variant identity (merged with `origin/feat/base-image`, with the overlay directories of the system-config,
+  ujust-recipes and installer branches): `bst show oci/keel.bst` and `oci/keel-nvidia.bst` (with the option)
+  resolve. `bst build keel/os-release.bst`: the plain output is byte-identical to the output before the
+  change (`diff -r --no-dereference`), and with the option only `PRETTY_NAME`, `IMAGE_ID`, `IMAGE_NAME`,
+  `IMAGE_REF` and `image-info.json` differ. `ID` and `SYSEXT_LEVEL` are equal. The plain image's cache key for
+  `keel/os-release.bst` and its dependents changed (a new environment variable), its content did not.
 
 Not validated:
 
-- `just build-nvidia` and `just export-nvidia` (the Containerfile and rechunk steps), booting the image.
+- `just build-nvidia` and `just export-nvidia` (the `IMAGE_TITLE`/`IMAGE_DESCRIPTION` hand-over and the
+  `Containerfile` and rechunk steps), booting the image. The variant identity was checked on
+  `keel/os-release.bst` and on `oci/keel-base.bst`'s resolved configuration only, not in a built image, and
+  `oci/keel-nvidia.bst` was not rebuilt after the identity change.
 - Loading the modules, `nvidia-smi` with a GPU, `nvidia-ctk cdi generate` and any container with a GPU:
   there is no GPU in the build environment.
 - MOK enrollment and module loading under Secure Boot, and that the kernel accepts a MOK-enrolled
