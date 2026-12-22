@@ -400,11 +400,11 @@ Validated in a throwaway tree with the overlay directories checked out from PRs 
 - `just check` (`bst show oci/keel.bst` in the pinned bst2 container): the whole graph
   resolves, 573 elements, so every element name above exists at the pin. `check-sysext-level`
   passes, and fails when `sysext-level` is changed.
-- `just check-cache`: 16 elements are in no cache and not built locally (Dakota's initramfs and
+- `just check-cache`: 15 elements are in no cache and not built locally (Dakota's initramfs and
   boot layer, which the Keel os-release re-keys, and Keel's stacks and `keel/just.bst`). The
   other 558 are in a public cache or were built locally. Six of those are Keel overlay elements
   that were built locally for this check (`keel/firstboot`, `userland`, `network`,
-  `hardware`, `os-release`, `capabilities`), so a clean machine builds about 22 elements. The
+  `hardware`, `os-release`, `capabilities`), so a clean machine builds about 21 elements. The
   counts of earlier revisions are not comparable: this machine's cache already held
   `smartmontools` and `vm/config/resolved.bst`.
 - `bst build` of those six elements: they succeed, and the checked-out artifacts hold the
