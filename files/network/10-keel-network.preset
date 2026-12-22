@@ -1,0 +1,8 @@
+# Install: /usr/lib/systemd/system-preset/10-keel-network.preset
+# Format: systemd.preset(5); same style as uCore's 10-ucore.preset and
+# Dakota's files/incus/80-incus.preset.
+enable NetworkManager.service
+enable systemd-resolved.service
+enable keel-nftables.service
+enable sshd.service
+disable systemd-networkd.service

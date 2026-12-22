@@ -1,0 +1,12 @@
+# Install: /usr/lib/systemd/system/keel-fwupd-notify.timer
+[Unit]
+Description=Daily firmware update check (notify only)
+
+[Timer]
+OnBootSec=15min
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

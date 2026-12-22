@@ -1,0 +1,10 @@
+# Install: /usr/lib/systemd/system/keel-fwupd-notify.service
+# Notify only: reports available firmware updates, never applies them.
+[Unit]
+Description=Check for firmware updates (notify only)
+Wants=fwupd.service
+After=fwupd.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/keel-fwupd-notify

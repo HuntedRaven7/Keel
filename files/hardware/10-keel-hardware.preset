@@ -1,0 +1,13 @@
+# Install: /usr/lib/systemd/system-preset/10-keel-hardware.preset
+# Format: systemd.preset(5). Modeled on uCore's 10-ucore.preset
+# (ublue-os/ucore: ucore/system_files/minimal/usr/lib/systemd/system-preset/)
+# and Dakota's files/incus/80-incus.preset. uCore DISABLES tuned; Keel would
+# enable it because issue #8 asks for the throughput-performance profile, but no
+# tuned element exists yet, so it is omitted. irqbalance and chrony are
+# likewise omitted until elements exist (issue #38). Time sync uses
+# systemd-timesyncd.
+enable thermald.service
+enable systemd-timesyncd.service
+enable smartd.service
+enable fwupd.service
+enable keel-fwupd-notify.timer

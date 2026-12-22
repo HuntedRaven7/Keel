@@ -1,0 +1,37 @@
+# Userland packages (issue #12). One package per line.
+# note: names are Fedora-style; the mapping to freedesktop-sdk / BuildStream
+# element names is TBD.
+bash
+bash-completion
+git
+curl
+wget
+vim
+nano
+tmux
+btop
+jq
+rsync
+unzip
+zip
+tar
+gzip
+xz
+less
+lsof
+strace
+# note: Fedora ships dig in bind-utils
+bind-utils
+mtr
+traceroute
+tcpdump
+iproute
+iputils
+procps-ng
+psmisc
+tree
+man-db
+sudo
+podman
+# Excluded on purpose: distrobox, cockpit, any desktop component.
+# Homebrew is on-demand via `ujust brew` (issue #12), not a package here.

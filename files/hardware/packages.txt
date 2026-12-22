@@ -1,0 +1,23 @@
+# Hardware enablement packages (issue #8). One package per line.
+# note: names are Fedora-style (uCore base). The mapping to freedesktop-sdk /
+# BuildStream element names is TBD. Some (linux-firmware, microcode) may be
+# kernel-build concerns in Dakota rather than separate packages.
+# Excluded on purpose: cockpit*, bluez/bluetooth, any desktop component.
+fwupd
+smartmontools
+lm_sensors
+ethtool
+pciutils
+usbutils
+nvme-cli
+linux-firmware
+# note: microcode = intel-ucode + amd-ucode; Fedora ships these in linux-firmware/microcode_ctl
+microcode
+thermald
+irqbalance
+# note: the throughput-performance profile ships in the tuned package
+tuned
+chrony
+mdadm
+# note: smartd is part of smartmontools
+# ZFS is an open decision (issue #8), intentionally not listed.
