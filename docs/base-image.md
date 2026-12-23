@@ -421,6 +421,33 @@ against a built image), the preset taking effect, boot, Wi-Fi, firewall or SSH b
 aarch64 graph resolution, and `bootc container lint`. A full build is too large for the
 authoring sandbox.
 
+## Building an installer ISO with debknife
+
+Keel ships no installer or first-user service; installation uses the standalone
+[debknife](https://github.com/HuntedRaven7/debknife) live ISO ([ADR 0007](adr/0007-installer-tooling.md)).
+`just iso [IMAGE_REF]` pulls `ghcr.io/huntedraven7/keel:testing` (or the ref you pass),
+fetches debknife at the pinned `DEBKNIFE_COMMIT` into `.cache/debknife/<sha>`, writes a
+preseed, runs `debknife/iso/build.sh` as root, checks the resulting `.sha256`, and copies
+the ISO and checksum to `./out`. It needs root, `podman`, `git`, `live-build` and
+`debootstrap`.
+
+By default the preseed sets `image` and `target_imgref` only, so debknife's TUI prompts
+for the disk and credentials. For an unattended install, set `KEEL_ISO_UNATTENDED=1`,
+`KEEL_ISO_DISK` (for example `/dev/vda`), and at least one credential source
+(`KEEL_ISO_ROOT_SSH_KEY_FILE`, `KEEL_ISO_SSH_KEY_FILE` or a single-line
+`KEEL_ISO_PASSWORD_HASH_FILE`). Other knobs: `KEEL_ISO_HOSTNAME`, `KEEL_ISO_USER`,
+`KEEL_ISO_TARGET_IMGREF`, `KEEL_ISO_PULL_SECRET` (private GHCR), `KEEL_ISO_OUT`,
+`KEEL_ISO_SKIP_PULL=1`, and `KEEL_ISO_OFFLINE_IMAGE` (an OCI layout directory baked
+into the ISO, which forces `offline = true`). `DEBKNIFE_REPO` and `DEBKNIFE_COMMIT`
+override the pinned debknife source.
+
+```sh
+just iso                                  # interactive TUI, :testing pinned
+KEEL_ISO_UNATTENDED=1 KEEL_ISO_DISK=/dev/vda \
+  KEEL_ISO_ROOT_SSH_KEY_FILE=~/.ssh/id_ed25519.pub \
+  just iso ghcr.io/huntedraven7/keel:testing
+```
+
 ## Third-party notices
 
 The root `NOTICE` file lists them. In short: `project.conf`, the `oci/` elements,
