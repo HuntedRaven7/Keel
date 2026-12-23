@@ -81,7 +81,9 @@ are added by `just export` as `--label` flags when `OCI_IMAGE_CREATED` and
 | `just clean` | remove build outputs | |
 
 Environment knobs: `BUILD_IMAGE_NAME`, `BUILD_IMAGE_TAG`, `BST_TARGET`, `BST2_IMAGE`,
-`BST_FLAGS`, `OCI_IMAGE_CREATED`, `OCI_IMAGE_REVISION`, `OCI_IMAGE_VERSION`.
+`BST_FLAGS`, `EXPORT_DROP_BST_CACHE` (`1` removes `${HOME}/.cache/buildstream` in
+`just export` before the squash, for CI runners short on disk), `OCI_IMAGE_CREATED`,
+`OCI_IMAGE_REVISION`, `OCI_IMAGE_VERSION`.
 CI should use `BST_FLAGS="--no-interactive --config /src/buildstream-ci.conf"`.
 
 ## Why Keel does not trim Dakota's own image stack
@@ -340,8 +342,7 @@ os-release element is staged into them. Dakota's other elements keep their cache
 - **Kernel and ZFS.** The kernel stays at Dakota's `v7.3.10`. Whether ZFS needs a different
   kernel is decided in #8 (ADR 0006). See "Kernel and ZFS".
 - **uutils-coreutils and sudo-rs stay.** They are Dakota's choice and its boot layer expects
-  their tools. Revisit only on a concrete failure. The tools that `kubeadm` preflight runs
-  are the first place that would show one.
+  their tools. Revisit only on a concrete failure.
 - **bluefin/common stays.** `ujust` and the `uupd` units need it, and its desktop files are
   inert on a headless image. If that bothers you, propose a headless split of `common` upstream
   rather than overriding the element here.
@@ -380,19 +381,20 @@ Validated in a throwaway tree with the overlay directories checked out from PRs 
 - `just check-cache`: 14 elements are in no cache and not built locally (Dakota's initramfs and
   boot layer, which the Keel os-release re-keys, and Keel's stacks and `keel/just.bst`). The
   other 558 are in a public cache or were built locally. Five of those are Keel overlay elements
-  that were built locally for this check (`userland`, `network`, `hardware`, `os-release`,
-  `capabilities`), so a clean machine builds about 20 elements. The counts of earlier revisions
-  are not comparable: this machine's cache already held `smartmontools` and
-  `vm/config/resolved.bst`.
+  that were built locally for this check (`userland`, `network`, `hardware`,
+  `os-release`, `capabilities`), so a clean machine builds about 20 elements. The
+  counts of earlier revisions are not comparable: this machine's cache already held
+  `smartmontools` and `vm/config/resolved.bst`.
 - `bst build` of those five elements: they succeed, and the checked-out artifacts hold the
-  paths in this page (factory files, tmpfiles files, `SYSEXT_LEVEL="26.08"` and `ID="keel"`
-  in os-release).
+  paths in this page (factory files, tmpfiles files, `SYSEXT_LEVEL="26.08"`
+  and `ID="keel"` in os-release).
 - shellcheck on the Justfile recipe bodies; `just --fmt --check`.
 
 Not validated: `just build`, `just export`, `just chunkify`, `just lint`, `just run-vm`, so
 the capability on `newuidmap` and `newgidmap` in the final image (`just check-caps` has not run
-against a built image), boot, Wi-Fi, firewall or SSH behaviour, aarch64 graph resolution,
-and `bootc container lint`. A full build is too large for the authoring sandbox.
+against a built image), the preset taking effect, boot, Wi-Fi, firewall or SSH behaviour,
+aarch64 graph resolution, and `bootc container lint`. A full build is too large for the
+authoring sandbox.
 
 ## Building an installer ISO with debknife
 
