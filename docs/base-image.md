@@ -97,7 +97,7 @@ Dakota, gnome-build-meta and freedesktop-sdk. Every listed element keeps Dakota'
 This is the approach of `examples/desktops/explicit-base` in tuna-os/bst-image-template.
 
 Result, at the current pin, from `bst show` and `bst artifact show --deps all oci/keel.bst`:
-578 elements in the whole graph (build dependencies included) and 307 in the runtime closure
+572 elements in the whole graph (build dependencies included) and 307 in the runtime closure
 of `keel/deps.bst` (`bst show --deps run`). The elements that no public cache has are Keel's own
 stacks and overlays, and Dakota's boot layer and initramfs (the Keel os-release changes their
 cache key; they assemble but nothing in them compiles). "What was and was not validated" has
@@ -401,13 +401,13 @@ shipping the modules outside the image. That decision belongs in #8.
 Validated in a throwaway tree with the overlay directories checked out from PRs #24 and #25:
 
 - `just check` (`bst show oci/keel.bst` in the pinned bst2 container): the whole graph
-  resolves, 578 elements, so every element name above exists at the pin. `check-sysext-level`
+  resolves, 572 elements, so every element name above exists at the pin. `check-sysext-level`
   passes, and fails when `sysext-level` is changed.
-- `just check-cache`: 20 elements are in no cache and not built locally (Dakota's initramfs and
+- `just check-cache`: 14 elements are in no cache and not built locally (Dakota's initramfs and
   boot layer, which the Keel os-release re-keys, and Keel's stacks and `keel/just.bst`). The
   other 558 are in a public cache or were built locally. Five of those are Keel overlay elements
   that were built locally for this check (`userland`, `network`, `hardware`,
-  `os-release`, `capabilities`), so a clean machine builds about 26 elements. The
+  `os-release`, `capabilities`), so a clean machine builds about 20 elements. The
   counts of earlier revisions are not comparable: this machine's cache already held
   `smartmontools` and `vm/config/resolved.bst`.
 - `bst build` of those five elements: they succeed, and the checked-out artifacts hold the
