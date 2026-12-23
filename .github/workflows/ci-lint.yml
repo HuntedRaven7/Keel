@@ -1,0 +1,71 @@
+name: ci-lint
+
+# Checks the CI definitions themselves: actionlint, SHA pins, the bst-ci and
+# bst2 pins against the Justfile, shellcheck and the tests of scripts/ci, and
+# the "pinned fetches" gate from projectbluefin/actions (warn mode).
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - "scripts/ci/**"
+      - "Justfile"
+      - "docs/ci-pipeline.md"
+  push:
+    branches: [testing, stable]
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - "scripts/ci/**"
+      - "Justfile"
+
+permissions: {}
+
+concurrency:
+  group: ci-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Pins
+        run: scripts/ci/check-pins.sh
+
+      - name: actionlint
+        env:
+          # go install verifies the module against the Go checksum database.
+          ACTIONLINT_VERSION: v1.7.12
+        run: |
+          set -euo pipefail
+          GOBIN="$RUNNER_TEMP/bin" go install "github.com/rhysd/actionlint/cmd/actionlint@${ACTIONLINT_VERSION}"
+          "$RUNNER_TEMP/bin/actionlint" -color
+
+      - name: shellcheck
+        run: shellcheck -x -S warning scripts/ci/*.sh
+
+      - name: Script tests
+        run: |
+          scripts/ci/test-tags.sh
+          scripts/ci/test-changed.sh
+          scripts/ci/test-debknife.sh
+          scripts/ci/test-promote-branch.sh
+          scripts/ci/test-sysext-matrix.sh
+          scripts/ci/test-sysext-pack.sh
+          scripts/ci/test-sysext-publish.sh
+          scripts/ci/test-promotion-digest.sh
+
+  pinned-fetches:
+    permissions:
+      contents: read
+    uses: projectbluefin/actions/.github/workflows/reusable-pinned-fetches.yml@9a8faac56515bf8a528472724b3de07724c36959 # v1
+    with:
+      mode: warn

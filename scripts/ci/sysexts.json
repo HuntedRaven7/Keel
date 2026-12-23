@@ -1,0 +1,11 @@
+{
+  "$comment": "The sysexts that sysext.yml builds, tests and publishes (issue #21). Add an entry when a sysext element is merged. `element` is a BuildStream element below elements/ whose artifact is either a ready <name>.raw or a root file system with usr/lib/extension-release.d/extension-release.<name>. The elements are owned by PR #29 (keel-docker, keel-tailscale, keel-netbird) and PR #28 (keel-k3s, keel-kubeadm, renamed from k3s.bst and kubernetes.bst). Entries whose element file does not exist yet are skipped, not failed. Optional per-entry `arches` replaces the top-level list.",
+  "arches": ["x86_64", "aarch64"],
+  "sysexts": [
+    { "name": "keel-docker", "element": "sysext/keel-docker.bst", "summary": "Docker CE, Compose, Buildx" },
+    { "name": "keel-tailscale", "element": "sysext/keel-tailscale.bst", "summary": "tailscaled and tailscale" },
+    { "name": "keel-netbird", "element": "sysext/keel-netbird.bst", "summary": "NetBird" },
+    { "name": "keel-k3s", "element": "sysext/keel-k3s.bst", "summary": "k3s and kubectl" },
+    { "name": "keel-kubeadm", "element": "sysext/keel-kubeadm.bst", "summary": "kubeadm, kubelet, kubectl" }
+  ]
+}

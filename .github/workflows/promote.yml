@@ -1,0 +1,311 @@
+name: promote
+
+# Opens or refreshes the pull request that promotes testing to stable
+# (ADR 0004). It never merges, never pushes to stable and never rolls back.
+# It does not copy the image: build.yml does that when the PR is merged.
+#
+# The PR carries a release gate. The commit status `keel/promotion-gate` on the
+# promotion branch is `success` only when all three hold:
+#   1. the :testing image was built from the current tip of testing,
+#   2. its cosign signature verifies against build.yml on testing,
+#   3. the VM boot smoke test passed on that image (smoke-test.yml).
+# Make `keel/promotion-gate` a required status on stable (docs/ci-pipeline.md).
+# While the debknife VM prerequisites are unavailable the smoke test skips, and the gate stays pending.
+# The success status names the digest that passed. After the PR merges, build.yml
+# copies that digest to :stable and does not build (docs/ci-pipeline.md).
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly refresh of the promotion PR. Inactive until the repository
+    # variable KEEL_PROMOTE_SCHEDULE is set to true.
+    - cron: "0 6 * * 2"
+
+permissions: {}
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: keel
+  SOURCE_BRANCH: testing
+  TARGET_BRANCH: stable
+  PROMOTION_BRANCH: auto/promote-testing-to-stable
+  GATE_CONTEXT: keel/promotion-gate
+  CERT_IDENTITY_REGEXP: ^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build\.yml@refs/heads/testing$
+
+jobs:
+  prepare:
+    name: Compare branches and check the testing image
+    if: github.event_name != 'schedule' || vars.KEEL_PROMOTE_SCHEDULE == 'true'
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      sync_needed: ${{ steps.compare.outputs.sync_needed }}
+      testing_sha: ${{ steps.compare.outputs.testing_sha }}
+      image: ${{ steps.image.outputs.image }}
+      digest: ${{ steps.image.outputs.digest }}
+      resolve_ok: ${{ steps.image.outputs.resolve_ok }}
+      resolve_summary: ${{ steps.image.outputs.resolve_summary }}
+      verify_ok: ${{ steps.verify.outputs.verify_ok }}
+      verify_summary: ${{ steps.verify.outputs.verify_summary }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compare testing and stable
+        id: compare
+        run: |
+          set -euo pipefail
+          for b in "$SOURCE_BRANCH" "$TARGET_BRANCH"; do
+            if ! git rev-parse --verify --quiet "origin/${b}^{commit}" >/dev/null; then
+              echo "::notice title=Nothing to promote::branch ${b} does not exist yet (repository setup, issue #2)"
+              echo "sync_needed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "testing_sha=$(git rev-parse "origin/${SOURCE_BRANCH}")" >> "$GITHUB_OUTPUT"
+          if [ "$(git rev-parse "origin/${SOURCE_BRANCH}^{tree}")" = "$(git rev-parse "origin/${TARGET_BRANCH}^{tree}")" ]; then
+            echo "::notice title=Nothing to promote::testing and stable are identical"
+            echo "sync_needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "sync_needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Find the :testing image
+        id: image
+        if: steps.compare.outputs.sync_needed == 'true'
+        env:
+          TESTING_SHA: ${{ steps.compare.outputs.testing_sha }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          command -v skopeo >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq skopeo; }
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}"
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+          ok=false; digest=""; summary=""
+          if raw=$(skopeo inspect --no-tags --creds "${GITHUB_ACTOR}:${GITHUB_TOKEN}" "docker://${image}:testing" 2>/dev/null); then
+            digest=$(jq -r '.Digest' <<<"$raw")
+            rev=$(jq -r '.Labels["org.opencontainers.image.revision"] // empty' <<<"$raw")
+            if [ "$rev" = "$TESTING_SHA" ]; then
+              ok=true
+              summary="\`:testing\` is ${digest}, built from ${TESTING_SHA:0:7}, the tip of testing."
+            else
+              summary="\`:testing\` was built from ${rev:0:7}, but testing is at ${TESTING_SHA:0:7}. Wait for the build of the tip."
+            fi
+          else
+            summary="\`${image}:testing\` could not be read (not pushed yet, or the package is private to this token)."
+          fi
+          {
+            echo "digest=${digest}"
+            echo "resolve_ok=${ok}"
+            echo "resolve_summary=${summary}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install cosign
+        if: steps.image.outputs.resolve_ok == 'true'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Verify the signature
+        id: verify
+        if: steps.compare.outputs.sync_needed == 'true'
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          RESOLVED: ${{ steps.image.outputs.resolve_ok }}
+        run: |
+          set -euo pipefail
+          if [ "$RESOLVED" != true ]; then
+            echo "verify_ok=false" >> "$GITHUB_OUTPUT"
+            echo "verify_summary=Not checked: the image was not found at the tip of testing." >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if cosign verify \
+              --certificate-identity-regexp "$CERT_IDENTITY_REGEXP" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "${IMAGE}@${DIGEST}" >/dev/null; then
+            echo "verify_ok=true" >> "$GITHUB_OUTPUT"
+            echo "verify_summary=Signed keylessly by build.yml of this repository." >> "$GITHUB_OUTPUT"
+          else
+            echo "verify_ok=false" >> "$GITHUB_OUTPUT"
+            echo "verify_summary=cosign verify failed for ${IMAGE}@${DIGEST}." >> "$GITHUB_OUTPUT"
+          fi
+
+  smoke:
+    name: Smoke test
+    needs: prepare
+    if: needs.prepare.outputs.sync_needed == 'true' && needs.prepare.outputs.verify_ok == 'true'
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/smoke-test.yml
+    with:
+      image: ${{ needs.prepare.outputs.image }}@${{ needs.prepare.outputs.digest }}
+
+  promote:
+    name: Open or refresh the promotion PR
+    needs: [prepare, smoke]
+    if: ${{ !cancelled() && needs.prepare.outputs.sync_needed == 'true' }}
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 15
+    permissions:
+      contents: write # push the promotion branch
+      pull-requests: write # open and edit the PR
+      statuses: write # keel/promotion-gate
+    steps:
+      # The branch is pushed with GITHUB_TOKEN, so that push starts no
+      # workflows. Required checks must be satisfied by the gate status, or the
+      # PR needs a close and reopen (docs/ci-pipeline.md).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Rebuild the promotion branch
+        id: branch
+        run: scripts/ci/promote-branch.sh "$SOURCE_BRANCH" "$TARGET_BRANCH" "$PROMOTION_BRANCH" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Describe the change
+        id: describe
+        if: steps.branch.outputs.promoted != 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          {
+            echo "diff_json=$(scripts/ci/tree-diff.sh "origin/${TARGET_BRANCH}" "origin/${SOURCE_BRANCH}")"
+            echo "compare_url=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${TARGET_BRANCH}...${PROMOTION_BRANCH}"
+          } >> "$GITHUB_OUTPUT"
+          rel=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --limit 20 --json tagName,publishedAt \
+            --jq '[.[] | select(.tagName | startswith("stable-"))][0] // empty')
+          if [ -n "$rel" ]; then
+            tag=$(jq -r .tagName <<<"$rel")
+            days=$(( ( $(date +%s) - $(date -d "$(jq -r .publishedAt <<<"$rel")" +%s) ) / 86400 ))
+            {
+              echo "last_tag=${tag}"
+              echo "last_url=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${tag}"
+              echo "days=${days}"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Render the PR body
+        id: body
+        if: steps.branch.outputs.promoted != 'false'
+        uses: projectbluefin/actions/.github/actions/render-pr-body@9a8faac56515bf8a528472724b3de07724c36959 # v1
+        with:
+          variants: '[{"image":"keel"}]'
+          repo: ${{ github.repository }}
+          run_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          source_branch: testing
+          target_branch: stable
+          days_since_stable: ${{ steps.describe.outputs.days }}
+          last_release_tag: ${{ steps.describe.outputs.last_tag }}
+          last_release_url: ${{ steps.describe.outputs.last_url }}
+          diff_json: ${{ steps.describe.outputs.diff_json }}
+          compare_url: ${{ steps.describe.outputs.compare_url }}
+          auto_merge: "false"
+          output: ${{ runner.temp }}/promotion-pr-body.md
+
+      - name: Open or update the PR
+        id: pr
+        if: steps.branch.outputs.promoted != 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_TITLE: ${{ steps.body.outputs.pr_title }}
+          BODY_FILE: ${{ runner.temp }}/promotion-pr-body.md
+        run: |
+          set -euo pipefail
+          number=$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$TARGET_BRANCH" --head "$PROMOTION_BRANCH" \
+            --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --title "$PR_TITLE" --body-file "$BODY_FILE"
+          else
+            url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base "$TARGET_BRANCH" --head "$PROMOTION_BRANCH" \
+              --title "$PR_TITLE" --body-file "$BODY_FILE")
+            number=${url##*/}
+          fi
+          echo "number=${number}" >> "$GITHUB_OUTPUT"
+
+      # Work out the gate. A skipped smoke test is not a pass.
+      - name: Evaluate the gate
+        id: gate
+        if: steps.branch.outputs.promoted != 'false'
+        env:
+          RESOLVE_OK: ${{ needs.prepare.outputs.resolve_ok }}
+          VERIFY_OK: ${{ needs.prepare.outputs.verify_ok }}
+          SMOKE_JOB: ${{ needs.smoke.result }}
+          SMOKE_RESULT: ${{ needs.smoke.outputs.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          case "$SMOKE_JOB" in
+            success)
+              if [ "$SMOKE_RESULT" = passed ]; then
+                state=passed; summary="The image was installed with debknife, booted under QEMU/KVM and accepted an SSH login."
+              else
+                state=skipped; summary="Skipped: debknife VM prerequisites are missing on the runner. A skipped test does not pass the gate."
+              fi ;;
+            skipped)
+              state=waiting; summary="Not run: the image was not found at the tip of testing, or its signature did not verify." ;;
+            *)
+              state=failed; summary="The smoke test failed or was cancelled. See ${RUN_URL}." ;;
+          esac
+          ready=false
+          [ "$RESOLVE_OK" = true ] && [ "$VERIFY_OK" = true ] && [ "$state" = passed ] && ready=true
+          if [ "$ready" = true ]; then status=success
+          elif [ "$state" = failed ] || { [ "$RESOLVE_OK" = true ] && [ "$VERIFY_OK" != true ]; }; then status=failure
+          else status=pending; fi
+          {
+            echo "state=${state}"
+            echo "summary=${summary}"
+            echo "ready=${ready}"
+            echo "status=${status}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Render the gate section
+        if: steps.branch.outputs.promoted != 'false'
+        uses: projectbluefin/actions/.github/actions/render-gate-section@9a8faac56515bf8a528472724b3de07724c36959 # v1
+        with:
+          gh_token: ${{ github.token }}
+          repo: ${{ github.repository }}
+          pr_number: ${{ steps.pr.outputs.number }}
+          resolve_ok: ${{ needs.prepare.outputs.resolve_ok }}
+          resolve_summary: ${{ needs.prepare.outputs.resolve_summary }}
+          verify_ok: ${{ needs.prepare.outputs.verify_ok }}
+          verify_summary: ${{ needs.prepare.outputs.verify_summary }}
+          e2e_state: ${{ steps.gate.outputs.state }}
+          e2e_summary: ${{ steps.gate.outputs.summary }}
+          ready: ${{ steps.gate.outputs.ready }}
+
+      - name: Post the gate status
+        if: steps.branch.outputs.promoted != 'false'
+        env:
+          BRANCH_SHA: ${{ steps.branch.outputs.branch_sha }}
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ steps.gate.outputs.status }}
+          READY: ${{ steps.gate.outputs.ready }}
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          sha=$BRANCH_SHA
+          # The description carries the digest that was verified and smoke-tested.
+          # build.yml copies exactly that digest to :stable after the merge
+          # (scripts/ci/promotion-digest.sh reads it back). 140 characters at most.
+          if [ "$READY" = true ] && ! [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::the gate passed without an image digest"; exit 1
+          fi
+          if [ "$READY" = true ]; then desc="Verified and smoke-tested image ${DIGEST}"
+          else desc="Gate not passed: see the PR body"; fi
+          gh api "repos/${GITHUB_REPOSITORY}/statuses/${sha}" -X POST \
+            -f state="$STATE" -f context="$GATE_CONTEXT" -f description="$desc" -f target_url="$RUN_URL"

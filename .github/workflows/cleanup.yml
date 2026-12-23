@@ -1,0 +1,50 @@
+name: cleanup
+
+# Prunes old images from ghcr.io/huntedraven7/keel with bootc-build/ghcr-cleanup.
+# The rule is deliberately conservative (docs/ci-pipeline.md, "Retention"):
+#
+#   - :testing, :stable and every :stable-* tag are never deleted;
+#   - a tagged image goes only when it is older than 365 days AND not among
+#     the 90 newest tagged images, so dated :testing-YYYYMMDD(.N) images
+#     stay available for rollback (by a PR, never automatic) and bisection;
+#   - an untagged image goes only after 365 days too (the action applies
+#     older-than to both). Cosign signatures, SBOMs and attestations hang on
+#     their image and go with it.
+#
+# Dry run unless the repository variable KEEL_CLEANUP_LIVE is true, or a manual
+# run sets dry_run to false. The bst-ci cache packages (cache-keel-*) are other
+# packages and are not touched here.
+
+on:
+  schedule:
+    - cron: "17 3 1 * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Log the deletions without making them
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: cleanup
+  cancel-in-progress: false
+
+jobs:
+  ghcr:
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 30
+    permissions:
+      packages: write
+    steps:
+      - name: Prune old images
+        uses: projectbluefin/actions/bootc-build/ghcr-cleanup@9a8faac56515bf8a528472724b3de07724c36959 # v1
+        with:
+          packages: keel
+          older-than: 365 days
+          keep-n-tagged: "90"
+          keep-n-untagged: "10"
+          exclude-tags: testing,stable,stable-*
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true || github.event_name != 'workflow_dispatch' && vars.KEEL_CLEANUP_LIVE != 'true' }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}

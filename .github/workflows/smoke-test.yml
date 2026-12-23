@@ -1,0 +1,74 @@
+name: smoke-test
+
+# VM boot smoke test: install the image into a 20G qcow2 with the standalone
+# debknife live ISO (HuntedRaven7/debknife, pinned in scripts/ci/debknife.sh),
+# boot it under QEMU/KVM and log in over SSH (scripts/ci/smoke-vm.sh).
+# Modeled on server-installer-test.yml in projectbluefin/actions.
+#
+# Skips cleanly (result "skipped") when the runner lacks the VM prerequisites.
+# promote.yml calls this as its release gate. A skipped test does not pass the gate.
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Image reference to boot, preferably with a digest
+        type: string
+        required: true
+    outputs:
+      result:
+        description: passed or skipped (a failing test fails the job)
+        value: ${{ jobs.smoke.outputs.result }}
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Image reference to boot
+        type: string
+        default: ghcr.io/huntedraven7/keel:testing
+
+permissions: {}
+
+jobs:
+  smoke:
+    name: Boot in QEMU
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.check.outputs.available == 'true' && 'passed' || 'skipped' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install QEMU and debknife build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            live-build debootstrap openssh-client ovmf openssl qemu-system-x86 qemu-utils
+
+      - name: Enable KVM access
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chown "$USER" /dev/kvm
+            sudo chmod u+rw /dev/kvm
+          fi
+
+      - name: Are debknife VM prerequisites available?
+        id: check
+        run: |
+          scripts/ci/debknife.sh check | tee -a "$GITHUB_OUTPUT"
+          if grep -q '^available=false' "$GITHUB_OUTPUT"; then
+            reason=$(sed -n 's/^reason=//p' "$GITHUB_OUTPUT" | tail -n 1)
+            echo "::notice title=Smoke test skipped::${reason}"
+            echo "Smoke test skipped: ${reason}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Install, boot and log in
+        if: steps.check.outputs.available == 'true'
+        env:
+          IMAGE: ${{ inputs.image }}
+          DEBKNIFE_PULL_SECRET: ${{ vars.DEBKNIFE_PULL_SECRET }}
+          KEEL_SMOKE_TIMEOUT: ${{ vars.KEEL_SMOKE_TIMEOUT }}
+        run: scripts/ci/smoke-vm.sh run "$IMAGE"
