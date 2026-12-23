@@ -2,7 +2,7 @@ Keel
 Copyright the Keel authors. Licensed under Apache-2.0 (see LICENSE).
 
 This file lists third-party work that Keel uses or adapts. More notices live next
-to the files they cover: installer/NOTICE, files/docker/NOTICE and
+to the files they cover: files/docker/NOTICE and
 files/tailscale/NOTICE.
 
 1. Dakota (projectbluefin/dakota), MIT License
@@ -42,9 +42,3 @@ files/tailscale/NOTICE.
    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
    SOFTWARE.
-
-3. Butterknife, design credit only
-   https://justaguy.dev/drew/butterknife (by drew / JustAGuyLinux), GPL-2.0
-   The install flow of Keel's installer (choose disk and filesystem, create the
-   first user, then install) is inspired by Butterknife. No Butterknife source
-   code is copied into Keel. See installer/NOTICE.
