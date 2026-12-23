@@ -22,6 +22,7 @@ All notable changes to Keel are recorded here. Format: [Keep a Changelog](https:
 ### Changed
 
 - Installation moved out of tree to debknife (https://github.com/HuntedRaven7/debknife); no in-repo installer or first-user service (ADR 0007, #10).
+- Added `just iso [IMAGE_REF]` to pull a Keel image and build a debknife live ISO with an optional unattended preseed (#27).
 
 ### Fixed
 
