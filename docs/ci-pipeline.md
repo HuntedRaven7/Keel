@@ -8,13 +8,13 @@ Implements issues #4 (CI, caching, signing, promotion) and #21 (sysext CI skelet
 |---|---|---|
 | `build.yml` | push to `testing` or `stable`, pull request, dispatch | On `testing` and pull requests: builds `oci/keel.bst`, rechunks, pushes (testing only), signs, scans. On `stable`: no build; copies the tested `:testing` digest to `:stable` and creates a GitHub Release. |
 | `promote.yml` | dispatch, optional weekly schedule | Opens or refreshes the `testing` to `stable` PR and posts the release gate, which records the digest that passed. |
-| `smoke-test.yml` | called by `promote.yml`, dispatch | Installs the image into a qcow2, boots it in QEMU/KVM, logs in over SSH. |
+| `smoke-test.yml` | called by `promote.yml`, dispatch | Installs the image with the pinned debknife live ISO into a 20G qcow2, boots it in QEMU/KVM, logs in over SSH. |
 | `release.yml` | called by `build.yml` after the copy to stable, dispatch | Creates the GitHub Release `stable-YYYYMMDD(.N)` with SBOM diff and verification notes. |
 | `sysext.yml` | push or PR touching sysext files, dispatch | Builds, VM-tests and publishes sysexts (#21). |
 | `cleanup.yml` | monthly, dispatch | Prunes old GHCR images by a conservative rule. |
 | `ci-lint.yml` | PR or push touching CI files | actionlint, SHA pins, shellcheck, tests of `scripts/ci`, pinned-fetches gate. |
 
-Existing `pr-title.yml`, `docs-check.yml`, `lint-ujust.yml` and `lint-installer.yml` (other PRs) are not changed.
+Existing `pr-title.yml`, `docs-check.yml` and `lint-ujust.yml` (other PRs) are not changed.
 
 ## Job graph of `build.yml`
 
@@ -34,7 +34,7 @@ push to stable:  changes ──► copy (verify, oras tag) ──► release
                                    build-gate: one always-running check "build"
 ```
 
-- `changes` runs `scripts/ci/changed.sh`. A pull request or a push to `testing` builds only when a build input changed (`elements/`, `files/`, `installer/`, `include/`, `project.conf`, `Justfile`, `Containerfile`, `buildstream-ci.conf`, `build.yml`). A push to `stable` never builds: it runs the `copy` job (see Promotion). A dispatch on `testing` or a feature branch builds; a dispatch on `stable` copies.
+- `changes` runs `scripts/ci/changed.sh`. A pull request or a push to `testing` builds only when a build or VM-test input changed (`elements/`, `files/`, `include/`, `project.conf`, `Justfile`, `Containerfile`, `buildstream-ci.conf`, `scripts/ci/tags.sh`, `scripts/ci/debknife.sh`, `scripts/ci/smoke-vm.sh`, `scripts/ci/sysext-vm-test.sh`, `build.yml`). A push to `stable` never builds: it runs the `copy` job (see Promotion). A dispatch on `testing` or a feature branch builds; a dispatch on `stable` copies.
 - `multirunner` calls `tuna-os/bst-ci/.github/workflows/multirunner-build.yml` at a commit SHA. It plans only the elements that no public cache (cache.projectbluefin.io, GNOME, freedesktop-sdk) has, builds them across runners and hands the BuildStream cache to `build_final` as archives and per-element artifacts on GHCR (`ghcr.io/huntedraven7/keel/cache-keel-*`, `bst-cache-keel`).
 - `build_final` stays in this repo, so the signing identity is this repository. It runs the recipes of PR #27: `just bst build`, `just export`, `just chunkify` (chunkah, via bst-ci's `chunkify.sh`), `just lint`. It pushes with `bootc-build/push-image`.
 - Rechunking uses the Justfile's `chunkify`, not the `bootc-build/chunka` action. chunkah needs the ownership manifest that the BuildStream build writes, and the Justfile already wires that up.
@@ -122,18 +122,27 @@ Element contract: `bst artifact checkout` yields either one `*.raw` image or a r
 |---|---|
 | `matrix` | `sysext-matrix.sh` expands the file to name and arch jobs. |
 | `build` | `just bst build` and checkout, then `sysext-pack.sh` writes `<name>-<level>-<arch>.raw` and `.sha256` (`<hex>  <file>`). The level comes from the extension-release file. |
-| `vm-test` | x86_64 only. `sysext-vm-test.sh` boots the Keel qcow2 of the branch image, merges and unmerges the sysext, sets the host `SYSEXT_LEVEL` to another value and checks that the merge then refuses the sysext. When `files/just/lib/keel-common.sh` (PR #25) exists, it also runs that file's `check_level` for the right and wrong level. |
+| `vm-test` | x86_64 only. `sysext-vm-test.sh` installs the branch image with the pinned debknife live ISO into a 20G qcow2, boots it, merges and unmerges the sysext, sets the host `SYSEXT_LEVEL` to another value and checks that the merge then refuses the sysext. When `files/just/lib/keel-common.sh` (PR #25) exists, it also runs that file's `check_level` for the right and wrong level. |
 | `publish` | `sysext-publish.sh` uploads to the release `sysext-<level>` (created on demand, not marked latest). Assets of the same name are replaced. |
 
 This matches the layout that PR #25 assumes: tag `sysext-<level>`, asset `<name>-<level>-<arch>.raw`, checksum file `<asset>.sha256`.
 
-Publishing happens on a push to `stable` that touched the sysext paths, or on a dispatch with `publish` ticked on `testing` (the escape hatch) or `stable`. Pull requests and pushes to `testing` build and test only. On a push to `stable` the VM test boots the promoted digest, not `:stable`, which `build.yml` may not have tagged yet. Assets are `<name>-<level>-<arch>.raw` and `<asset>.sha256` on the release `sysext-<level>` (`SYSEXT_LEVEL`, now 26.08), created with `--latest=false`. `publish` refuses while the VM test cannot run (installer missing), unless the repository variable `KEEL_SYSEXT_PUBLISH_UNTESTED` is `true`; that is a temporary opt-out until the installer lands. aarch64 sysexts are built and published but not booted: hosted arm64 runners are not assumed to offer KVM. aarch64 base image builds stay deferred (issue #35).
+Publishing happens on a push to `stable` that touched the sysext paths, or on a dispatch with `publish` ticked on `testing` (the escape hatch) or `stable`. Pull requests and pushes to `testing` build and test only. On a push to `stable` the VM test boots the promoted digest, not `:stable`, which `build.yml` may not have tagged yet. Assets are `<name>-<level>-<arch>.raw` and `<asset>.sha256` on the release `sysext-<level>` (`SYSEXT_LEVEL`, now 26.08), created with `--latest=false`. `publish` refuses while the VM test cannot run (debknife VM prerequisites missing), unless the repository variable `KEEL_SYSEXT_PUBLISH_UNTESTED` is `true`; that is an opt-out for runners without KVM. aarch64 sysexts are built and published but not booted: hosted arm64 runners are not assumed to offer KVM. aarch64 base image builds stay deferred (issue #35).
 
 The names match PR #25 (`keel-docker`, `keel-k3s`, `keel-kubeadm`, `keel-tailscale`, `keel-netbird`) and PR #29's `scripts/sysext/build.sh`.
 
-### Installer flags in the VM tests
+### Debknife VM tests
 
-`smoke-vm.sh` and `sysext-vm-test.sh` no longer pass `--with-firstboot`: the base image (PR #27) ships `keel-first-user`. The variable `KEEL_INSTALLER_EXTRA_ARGS` (a repository variable, passed to both workflows, default empty) adds flags to `installer/build.sh qcow2`. Set it to `--with-firstboot` to test an image without `keel-first-user`.
+Installation lives in the standalone [HuntedRaven7/debknife](https://github.com/HuntedRaven7/debknife) repository (Apache-2.0, Debian 13 live ISO); Keel ships no installer code. `scripts/ci/debknife.sh` pins the ISO builder to commit `2be736e35db935d7166c18d21973fd134c6d8858` (Renovate-friendly comment), shallow-fetches that commit into a runner temp directory and runs `iso/build.sh` as root with `DEBKNIFE_CONFIG` pointing at a generated TOML preseed:
+
+- `image` and `target_imgref` = the exact `IMAGE_REF` under test (tag or digest);
+- `disk = "/dev/vda"`, `auto_install = true`, `acknowledge_destructive = true`, `reboot = true`;
+- `hostname = "keel-ci-vm"`, `username = "keel-ci"`, `user_groups = ["sudo", "wheel"]`;
+- a generated SHA-512 `user_password_hash` (a throwaway credential; login uses the key) and a per-run ed25519 SSH public key in `root_ssh_keys` and `user_ssh_keys`.
+
+The preseed (mode 0600) and the SSH key pair stay on the runner in a 0700 temp directory removed with `sudo` when the test ends. `smoke-vm.sh` and `sysext-vm-test.sh` then create a 20G qcow2, boot with `qemu-system-x86_64 -enable-kvm -cdrom <iso> -drive ...,if=virtio` and wait for SSH as `keel-ci`. `smoke-vm.sh check` delegates to `debknife.sh check`, which requires `qemu-system-x86_64`, `qemu-img`, `ssh`, `ssh-keygen`, `openssl`, `curl`, `git`, `/dev/kvm` and root or passwordless sudo (`live-build` needs root); the workflows install `live-build` and `debootstrap` before that check.
+
+The GHCR `keel` package is public, so debknife pulls the image inside the live ISO without credentials and no GHCR login step is needed. If a private registry is needed, an owner can set `DEBKNIFE_PULL_SECRET` to a path inside the live ISO holding a registry `auth.json` (or add `pull_secret = "/run/debknife/auth.json"` to the preseed). Select the VM runner with `KEEL_RUNNER` (and `KEEL_RUNNER_ARM` for aarch64 sysext builds); VM tests are x86_64 only and require `/dev/kvm`. `KEEL_SMOKE_TIMEOUT` sets the SSH wait in seconds (default 900).
 
 ## Retention
 
@@ -163,6 +172,7 @@ Every `uses:` is a full commit SHA with a version comment. `scripts/ci/check-pin
 |---|---|---|
 | `projectbluefin/actions` | `9a8faac56515bf8a528472724b3de07724c36959` (`v1`) | many `uses:` lines |
 | `tuna-os/bst-ci` | `2daee3ba91e6bbbd274fe3ceaeb028011b9d8e14` | `build.yml` `uses:` and `BST_CI_COMMIT`, Justfile `bst_ci_commit` |
+| `HuntedRaven7/debknife` | `2be736e35db935d7166c18d21973fd134c6d8858` | `scripts/ci/debknife.sh` `DEBKNIFE_COMMIT` |
 | bst2 container | digest `sha256:ca6001c4...5196cc` | `build.yml`, `sysext.yml`, Justfile |
 
 The bst-ci pin is the one in the Justfile and in `tuna-os/bst-image-template`, so the multirunner and `chunkify.sh` come from the same commit. `check-pins.sh` fails when the three copies differ. Move all copies in one commit (the Justfile, `BST_CI_COMMIT`, the `uses:` line, this table).
@@ -187,12 +197,13 @@ Workflows default to `permissions: {}`. Per job:
 | `copy` | `contents: read`, `packages: write`, `pull-requests: read`, `statuses: read`, `actions: read`, `attestations: read` |
 | `release` | `contents: write`, `actions: read`, `packages: read` |
 | `promote` | `contents: write`, `pull-requests: write`, `statuses: write` |
-| `smoke`, `vm-test` | `contents: read`, `packages: read` |
+| `smoke` | `contents: read` |
+| `vm-test` | `contents: read`, `pull-requests: read`, `statuses: read` (the stable-promotion digest) |
 | sysext `build` | `contents: read` |
 | sysext `publish` | `contents: write` |
 | `cleanup` | `packages: write` |
 
-Optional repository variables: `KEEL_RUNNER`, `KEEL_RUNNER_ARM`, `KEEL_PROMOTE_SCHEDULE`, `KEEL_CLEANUP_LIVE`, `KEEL_SYSEXT_PUBLISH_UNTESTED`, `KEEL_INSTALLER_EXTRA_ARGS`.
+Optional repository variables: `KEEL_RUNNER`, `KEEL_RUNNER_ARM`, `KEEL_PROMOTE_SCHEDULE`, `KEEL_CLEANUP_LIVE`, `KEEL_SYSEXT_PUBLISH_UNTESTED`, `KEEL_SMOKE_TIMEOUT`, `DEBKNIFE_PULL_SECRET`.
 
 ## Repository settings the owner must change
 
@@ -218,13 +229,13 @@ These need admin rights. The default branch rename (`main` to `testing`) and the
 | One sysext, published | `gh workflow run sysext.yml --ref stable -f only=keel-docker -f publish=true` |
 | Smoke test an image | `gh workflow run smoke-test.yml -f image=ghcr.io/huntedraven7/keel:testing` |
 | Prune images, dry run | `gh workflow run cleanup.yml` |
-| Run the script tests locally | `scripts/ci/test-*.sh` and `scripts/ci/check-pins.sh` |
+| Run the script tests locally | `scripts/ci/test-*.sh` (including `test-debknife.sh`) and `scripts/ci/check-pins.sh` |
 
 ## What is verified
 
-Static checks, run on a workstation (nothing was built there, by the owner's instruction): `actionlint` 1.7.12 passes on every workflow; `sysexts.json` parses; shellcheck passes on `scripts/ci/*.sh`; the script tests pass (tags, change detection including the stable copy rule, promotion branch rebuild, promotion digest lookup against a stub `gh`, sysext matrix and element paths, packing with stubs for PR #29's packer, publishing against a stub `gh`); `check-pins.sh` passes; every `uses:` SHA resolves through the GitHub API and every `with:` key exists in the pinned `action.yml` or reusable workflow.
+Static checks, run on a workstation (nothing was built there, by the owner's instruction): `actionlint` 1.7.12 passes on every workflow; `sysexts.json` parses; shellcheck passes on `scripts/ci/*.sh`; the script tests pass (tags, change detection including the stable copy rule and the debknife CI scripts, `debknife.sh check` against stubbed tools, promotion branch rebuild, promotion digest lookup against a stub `gh`, sysext matrix and element paths, packing with stubs for PR #29's packer, publishing against a stub `gh`); `check-pins.sh` passes; every `uses:` SHA resolves through the GitHub API and every `with:` key exists in the pinned `action.yml` or reusable workflow.
 
-Unverified, left to CI: any workflow run. By job: `build.yml` `multirunner` and `build_final` (the new bst-ci pin, `plan_artifact` and reconstructed cache refs handling, `just export`, `just chunkify`, `just lint`, push), `sign` (keyless signing, attestations), `scan`, `copy` (`oras tag` with `GITHUB_TOKEN`, `gh attestation verify` flags and the SPDX predicate type, `cosign verify` on the stable tag, SBOM fallback), `release` (direct `gh release create`), `promote.yml` (PR creation, the status description with the digest), `smoke-test.yml` and sysext `vm-test` (they need PR #26 and a pushed image), sysext `build` (needs the elements of PR #28 and #29 and PR #29's `scripts/sysext/build.sh`), `cleanup.yml`. The pull request build jobs show most of this on PR #30 once the owner reads them.
+Unverified, left to CI: any workflow run. By job: `build.yml` `multirunner` and `build_final` (the new bst-ci pin, `plan_artifact` and reconstructed cache refs handling, `just export`, `just chunkify`, `just lint`, push), `sign` (keyless signing, attestations), `scan`, `copy` (`oras tag` with `GITHUB_TOKEN`, `gh attestation verify` flags and the SPDX predicate type, `cosign verify` on the stable tag, SBOM fallback), `release` (direct `gh release create`), `promote.yml` (PR creation, the status description with the digest), `smoke-test.yml` and sysext `vm-test` (they need a runner with `/dev/kvm`, the debknife Gems APT repo and a pushed image), sysext `build` (needs the elements of PR #28 and #29 and PR #29's `scripts/sysext/build.sh`), `cleanup.yml`. The pull request build jobs show most of this on PR #30 once the owner reads them.
 
 Known gaps:
 

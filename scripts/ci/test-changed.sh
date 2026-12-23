@@ -6,10 +6,13 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 fail=0
 git init -q "$tmp/r"; cd "$tmp/r"
-mkdir docs elements; echo a >docs/a.md; echo a >elements/a.bst; git add -A; git commit -qm base
+mkdir -p docs elements scripts/ci installer
+echo a >docs/a.md; echo a >elements/a.bst; git add -A; git commit -qm base
 base=$(git rev-parse HEAD)
 echo b >>docs/a.md; git commit -qam docs; docs=$(git rev-parse HEAD)
 echo b >>elements/a.bst; git commit -qam element; elem=$(git rev-parse HEAD)
+echo '#!/usr/bin/env bash' >scripts/ci/debknife.sh; git add -A; git commit -qm debknife; debknife=$(git rev-parse HEAD)
+echo a >installer/old; git add -A; git commit -qm installer; old_installer=$(git rev-parse HEAD)
 
 check() { # name expected event ref base head [push_image]
     local got
@@ -18,6 +21,8 @@ check() { # name expected event ref base head [push_image]
 }
 check "docs-only PR does not build"        "build=false push=false promote=false channel= "          pull_request feat/x "$base" "$docs"
 check "element PR builds, never pushes"    "build=true push=false promote=false channel= "           pull_request feat/x "$base" "$elem"
+check "debknife CI PR builds, never pushes" "build=true push=false promote=false channel= "          pull_request feat/x "$base" "$debknife"
+check "installer/ path is not a build input" "build=false push=false promote=false channel= "        pull_request feat/x "$debknife" "$old_installer"
 check "docs-only push to testing skips"    "build=false push=true promote=false channel=testing "    push testing "$base" "$docs"
 check "element push to testing builds"     "build=true push=true promote=false channel=testing "     push testing "$base" "$elem"
 check "push to stable copies, never builds" "build=false push=false promote=true channel=stable " push stable "$base" "$elem"

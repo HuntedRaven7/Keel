@@ -7,7 +7,7 @@ name: sysext
 #
 # Names: keel-docker, keel-k3s, keel-kubeadm, keel-tailscale, keel-netbird.
 # Entries whose BuildStream element is not in the checkout yet are skipped, and
-# the VM test skips until the installer (PR #26) exists. Packing a root tree
+# the VM test skips until the debknife VM prerequisites are available. Packing a root tree
 # requires scripts/sysext/build.sh and verify.sh from PR #29 to have landed
 # first. Publishing happens on a
 # push to stable (a promotion that touched the paths below), or on a manual run
@@ -26,6 +26,7 @@ on:
       - "files/netbird/**"
       - "files/tailscale/**"
       - "include/**"
+      - "scripts/ci/debknife.sh"
       - "scripts/ci/smoke-vm.sh"
       - "scripts/ci/sysext*"
       - "scripts/ci/sysexts.json"
@@ -41,6 +42,7 @@ on:
       - "files/netbird/**"
       - "files/tailscale/**"
       - "include/**"
+      - "scripts/ci/debknife.sh"
       - "scripts/ci/smoke-vm.sh"
       - "scripts/ci/sysext*"
       - "scripts/ci/sysexts.json"
@@ -175,7 +177,6 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-      packages: read
       pull-requests: read # a push to stable: find the promotion PR
       statuses: read # and the digest its gate recorded
     strategy:
@@ -191,32 +192,26 @@ jobs:
           name: sysext-${{ matrix.name }}-${{ matrix.arch }}
           path: dist
 
-      - name: Is the installer here?
+      - name: Install QEMU and debknife build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            live-build debootstrap openssh-client openssl qemu-system-x86 qemu-utils
+
+      - name: Enable KVM access
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chown "$USER" /dev/kvm
+            sudo chmod u+rw /dev/kvm
+          fi
+
+      - name: Are debknife VM prerequisites available?
         id: check
         run: |
-          scripts/ci/smoke-vm.sh check | tee -a "$GITHUB_OUTPUT"
+          scripts/ci/debknife.sh check | tee -a "$GITHUB_OUTPUT"
           if grep -q '^available=false' "$GITHUB_OUTPUT"; then
             echo "::notice title=VM test skipped::$(sed -n 's/^reason=//p' "$GITHUB_OUTPUT")"
           fi
-
-      - name: Install QEMU
-        if: steps.check.outputs.available == 'true'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends openssh-client qemu-system-x86 qemu-utils
-
-      - name: Enable KVM access
-        if: steps.check.outputs.available == 'true'
-        run: |
-          test -e /dev/kvm || { echo "::error::/dev/kvm is unavailable on this runner"; exit 1; }
-          sudo chown "$USER" /dev/kvm
-          sudo chmod u+rw /dev/kvm
-
-      - name: Log in to GHCR (root podman, for the installer)
-        if: steps.check.outputs.available == 'true'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
       - name: Merge, unmerge and refuse a mismatch
         if: steps.check.outputs.available == 'true'
@@ -228,9 +223,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           KEEL_SYSEXT_TEST_REQUIRED: "1"
-          # Extra flags for installer/build.sh qcow2; empty, as the base image
-          # ships keel-first-user (PR #27). Set it to --with-firstboot otherwise.
-          KEEL_INSTALLER_EXTRA_ARGS: ${{ vars.KEEL_INSTALLER_EXTRA_ARGS }}
+          DEBKNIFE_PULL_SECRET: ${{ vars.DEBKNIFE_PULL_SECRET }}
+          KEEL_SMOKE_TIMEOUT: ${{ vars.KEEL_SMOKE_TIMEOUT }}
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/keel"
@@ -262,19 +256,28 @@ jobs:
         with:
           persist-credentials: false
 
-      # Never publish what the VM did not boot. The VM test skips while the
-      # installer is missing, so refuse then, unless the owner opted out.
+      # Never publish what the VM did not boot. The VM test skips when the
+      # debknife VM prerequisites are missing, so refuse then, unless the owner
+      # opted out.
       - name: Require a real VM test
         env:
           UNTESTED_OK: ${{ vars.KEEL_SYSEXT_PUBLISH_UNTESTED }}
         run: |
           set -euo pipefail
-          check=$(scripts/ci/smoke-vm.sh check)
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            openssh-client openssl qemu-system-x86 qemu-utils
+          if [ -e /dev/kvm ]; then
+            sudo chown "$USER" /dev/kvm
+            sudo chmod u+rw /dev/kvm
+          fi
+          check=$(scripts/ci/debknife.sh check)
           if grep -q '^available=true' <<<"$check"; then exit 0; fi
+          reason=$(sed -n 's/^reason=//p' <<<"$check")
           if [ "$UNTESTED_OK" = true ]; then
-            echo "::warning::publishing sysexts that no VM booted (KEEL_SYSEXT_PUBLISH_UNTESTED=true)"
+            echo "::warning::publishing sysexts that no VM booted (${reason}; KEEL_SYSEXT_PUBLISH_UNTESTED=true)"
           else
-            echo "::error::the VM test cannot run here (installer missing), so nothing is published. Set the variable KEEL_SYSEXT_PUBLISH_UNTESTED to true to override."
+            echo "::error::the VM test cannot run here (debknife VM prerequisites missing: ${reason}), so nothing is published. Set the variable KEEL_SYSEXT_PUBLISH_UNTESTED to true to override."
             exit 1
           fi
 

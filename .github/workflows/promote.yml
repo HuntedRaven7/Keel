@@ -10,7 +10,7 @@ name: promote
 #   2. its cosign signature verifies against build.yml on testing,
 #   3. the VM boot smoke test passed on that image (smoke-test.yml).
 # Make `keel/promotion-gate` a required status on stable (docs/ci-pipeline.md).
-# While the installer is not merged the smoke test skips, and the gate stays pending.
+# While the debknife VM prerequisites are unavailable the smoke test skips, and the gate stays pending.
 # The success status names the digest that passed. After the PR merges, build.yml
 # copies that digest to :stable and does not build (docs/ci-pipeline.md).
 
@@ -251,9 +251,9 @@ jobs:
           case "$SMOKE_JOB" in
             success)
               if [ "$SMOKE_RESULT" = passed ]; then
-                state=passed; summary="The installed image booted under QEMU/KVM and accepted an SSH login."
+                state=passed; summary="The image was installed with debknife, booted under QEMU/KVM and accepted an SSH login."
               else
-                state=skipped; summary="Skipped: the installer (PR #26) is not in this checkout yet. A skipped test does not pass the gate."
+                state=skipped; summary="Skipped: debknife VM prerequisites are missing on the runner. A skipped test does not pass the gate."
               fi ;;
             skipped)
               state=waiting; summary="Not run: the image was not found at the tip of testing, or its signature did not verify." ;;

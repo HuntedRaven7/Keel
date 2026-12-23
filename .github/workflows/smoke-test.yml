@@ -1,11 +1,11 @@
 name: smoke-test
 
-# VM boot smoke test: install the image into a qcow2 with the Keel installer,
-# boot it under QEMU/KVM and log in over SSH (scripts/ci/smoke-vm.sh, which
-# calls installer/build.sh and tests/installer/smoke-qcow2.sh from PR #26).
+# VM boot smoke test: install the image into a 20G qcow2 with the standalone
+# debknife live ISO (HuntedRaven7/debknife, pinned in scripts/ci/debknife.sh),
+# boot it under QEMU/KVM and log in over SSH (scripts/ci/smoke-vm.sh).
 # Modeled on server-installer-test.yml in projectbluefin/actions.
 #
-# Skips cleanly (result "skipped") while the installer is not in the checkout.
+# Skips cleanly (result "skipped") when the runner lacks the VM prerequisites.
 # promote.yml calls this as its release gate. A skipped test does not pass the gate.
 
 on:
@@ -35,7 +35,6 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      packages: read
     outputs:
       result: ${{ steps.check.outputs.available == 'true' && 'passed' || 'skipped' }}
     steps:
@@ -43,41 +42,33 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Is the installer here?
+      - name: Install QEMU and debknife build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            live-build debootstrap openssh-client ovmf openssl qemu-system-x86 qemu-utils
+
+      - name: Enable KVM access
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chown "$USER" /dev/kvm
+            sudo chmod u+rw /dev/kvm
+          fi
+
+      - name: Are debknife VM prerequisites available?
         id: check
         run: |
-          scripts/ci/smoke-vm.sh check | tee -a "$GITHUB_OUTPUT"
+          scripts/ci/debknife.sh check | tee -a "$GITHUB_OUTPUT"
           if grep -q '^available=false' "$GITHUB_OUTPUT"; then
             reason=$(sed -n 's/^reason=//p' "$GITHUB_OUTPUT" | tail -n 1)
             echo "::notice title=Smoke test skipped::${reason}"
             echo "Smoke test skipped: ${reason}" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Install QEMU
-        if: steps.check.outputs.available == 'true'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends openssh-client ovmf qemu-system-x86 qemu-utils
-
-      - name: Enable KVM access
-        if: steps.check.outputs.available == 'true'
-        run: |
-          test -e /dev/kvm || { echo "::error::/dev/kvm is unavailable on this runner"; exit 1; }
-          sudo chown "$USER" /dev/kvm
-          sudo chmod u+rw /dev/kvm
-
-      - name: Log in to GHCR (root podman, for the installer)
-        if: steps.check.outputs.available == 'true'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-
       - name: Install, boot and log in
         if: steps.check.outputs.available == 'true'
         env:
           IMAGE: ${{ inputs.image }}
-          # Extra flags for installer/build.sh qcow2. Empty: the base image ships
-          # keel-first-user (PR #27). Set the variable to --with-firstboot for an
-          # image that lacks it.
-          KEEL_INSTALLER_EXTRA_ARGS: ${{ vars.KEEL_INSTALLER_EXTRA_ARGS }}
+          DEBKNIFE_PULL_SECRET: ${{ vars.DEBKNIFE_PULL_SECRET }}
+          KEEL_SMOKE_TIMEOUT: ${{ vars.KEEL_SMOKE_TIMEOUT }}
         run: scripts/ci/smoke-vm.sh run "$IMAGE"

@@ -27,8 +27,8 @@ ref=${REF_NAME:?}
 base=${BASE_SHA:-}
 head=${HEAD_SHA:-HEAD}
 
-# Paths that change the image (build inputs). Documentation does not.
-inputs_re='^(elements/|files/|installer/|include/|project\.conf$|Justfile$|Containerfile$|buildstream-ci\.conf$|scripts/ci/tags\.sh$|\.github/workflows/build\.yml$)'
+# Paths that change the image or how CI builds and VM-tests it. Documentation does not.
+inputs_re='^(elements/|files/|include/|project\.conf$|Justfile$|Containerfile$|buildstream-ci\.conf$|scripts/ci/(tags|debknife|smoke-vm|sysext-vm-test)\.sh$|\.github/workflows/build\.yml$)'
 
 channel=""
 case $ref in testing | stable) channel=$ref ;; esac

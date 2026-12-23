@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Boot a Keel VM and test one sysext in it (issue #21).
+# Boot a Keel VM with the standalone debknife installer and test one sysext in it (issue #21).
 # Licensed under Apache-2.0 (see repository LICENSE).
 #
 #   sysext-vm-test.sh NAME RAW IMAGE_REF
 #
-# 1. builds a qcow2 of IMAGE_REF with the installer (PR #26, issue #10) and
-#    boots it under QEMU/KVM, as tests/installer/smoke-qcow2.sh does;
+# 1. builds a debknife live ISO with an unattended preseed for IMAGE_REF,
+#    installs it into a 20G qcow2 and boots it under QEMU/KVM, as
+#    scripts/ci/smoke-vm.sh does;
 # 2. checks that RAW carries the host's SYSEXT_LEVEL;
 # 3. copies RAW to /var/lib/extensions/NAME.raw, runs `systemd-sysext merge`
 #    and checks that the extension is merged, then `unmerge` and checks that it
@@ -16,14 +17,13 @@
 #    check_level on the extension for both levels: it must accept the matching
 #    one and refuse the other.
 #
-# KEEL_INSTALLER_EXTRA_ARGS adds flags to `installer/build.sh qcow2`; empty by
-# default because the base image ships keel-first-user (PR #27). Set it to
-# --with-firstboot to test an image that lacks it.
-#
-# Skips (exit 0, "SKIP: ...") when the installer, /dev/kvm or qemu is missing,
-# unless KEEL_SYSEXT_TEST_REQUIRED=1. Needs sudo, podman, qemu-img, ssh, jq.
+# Skips (exit 0, "SKIP: ...") when debknife.sh check says the VM prerequisites
+# are unavailable, or jq is missing, unless KEEL_SYSEXT_TEST_REQUIRED=1.
+# Needs sudo, qemu-img, qemu-system-x86_64, ssh, ssh-keygen, openssl, curl,
+# git, /dev/kvm and jq.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 name=${1:?usage: sysext-vm-test.sh NAME RAW IMAGE_REF}
 raw=${2:?}
@@ -36,12 +36,17 @@ skip() {
     [[ ${KEEL_SYSEXT_TEST_REQUIRED:-0} != 1 ]] || { echo "FAIL: the test is required but cannot run" >&2; exit 1; }
     exit 0
 }
-[[ -x installer/build.sh ]] || skip "installer/build.sh is not in this checkout (installer not merged yet)"
+check=$("$here/debknife.sh" check)
+if grep -q '^available=false' <<<"$check"; then
+    skip "$(sed -n 's/^reason=//p' <<<"$check")"
+fi
 qemu=$(command -v qemu-system-x86_64 || true)
 [[ -n $qemu ]] || skip "qemu-system-x86_64 not found"
-[[ -r /dev/kvm && -w /dev/kvm ]] || skip "/dev/kvm is not accessible"
+command -v jq >/dev/null 2>&1 || skip "jq not found"
 
+user=${DEBKNIFE_USER:-keel-ci}
 work=$(mktemp -d)
+chmod 700 "$work"
 pid=""
 cleanup() {
     [[ -z $pid ]] || kill "$pid" 2>/dev/null || true
@@ -49,29 +54,27 @@ cleanup() {
 }
 trap cleanup EXIT
 
-fail() { echo "FAIL: $*" >&2; tail -n 20 "$work/serial.log" 2>/dev/null >&2 || true; exit 1; }
+fail() { echo "FAIL: $*" >&2; tail -n 40 "$work/serial.log" 2>/dev/null >&2 || true; exit 1; }
 ok() { echo "ok: $*"; }
 
 ssh-keygen -q -t ed25519 -N '' -C keel-ci -f "$work/key"
-echo "==> building the qcow2 from $image"
-# shellcheck disable=SC2206 # word splitting of the flag list is intended
-extra=(${KEEL_INSTALLER_EXTRA_ARGS:-})
-sudo installer/build.sh qcow2 --image "$image" --fs xfs --out "$work/out" \
-    --user keel-ci --ssh-key-file "$work/key.pub" "${extra[@]}"
-qemu-img create -q -f qcow2 -b "$work/out/keel-xfs.qcow2" -F qcow2 "$work/overlay.qcow2"
+echo "==> building the debknife live ISO for $image"
+iso=$("$here/debknife.sh" iso "$image" "$work/key.pub" "$work")
+qemu-img create -q -f qcow2 "$work/disk.qcow2" 20G
 
 port=$((20000 + RANDOM % 20000))
-"$qemu" -enable-kvm -cpu host -m 2048 -smp 2 -display none -serial "file:$work/serial.log" \
-    -drive "file=$work/overlay.qcow2,if=virtio" \
-    -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$port-:22" -device virtio-net-pci,netdev=n0 &
+"$qemu" -enable-kvm -cpu host -m 4096 -smp 2 -display none -serial "file:$work/serial.log" \
+    -cdrom "$iso" -drive "file=$work/disk.qcow2,if=virtio" \
+    -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$port-:22" \
+    -device virtio-net-pci,netdev=n0 -boot once=d &
 pid=$!
 
 sshopts=(-i "$work/key" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
-vm() { ssh "${sshopts[@]}" -p "$port" keel-ci@127.0.0.1 "$@"; }
-vmcp() { scp "${sshopts[@]}" -P "$port" "$1" "keel-ci@127.0.0.1:$2"; }
+vm() { ssh "${sshopts[@]}" -p "$port" "${user}@127.0.0.1" "$@"; }
+vmcp() { scp "${sshopts[@]}" -P "$port" "$1" "${user}@127.0.0.1:$2"; }
 
-deadline=$((SECONDS + ${KEEL_SMOKE_TIMEOUT:-300}))
+deadline=$((SECONDS + ${KEEL_SMOKE_TIMEOUT:-900}))
 until vm true 2>/dev/null; do
     kill -0 "$pid" 2>/dev/null || fail "QEMU exited early"
     ((SECONDS < deadline)) || fail "no SSH login within the timeout"
