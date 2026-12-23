@@ -1,0 +1,262 @@
+name: build-nvidia
+
+# CI lane for the NVIDIA image (ADR 0003, issue #7). It uses the same BuildStream
+# project, signing, attestation and tag flow as the plain image, but builds
+# oci/keel-nvidia.bst with --option image_variant keel-nvidia (just build-nvidia).
+#
+# The NVIDIA kernel modules are signed at build time with a persistent key
+# (KEEL_NVIDIA_SIGNING_KEY). That key is written only in this job, with umask 077,
+# and buildstream-ci.conf sets push: false on every remote with no remote
+# execution configured. There is deliberately no multirunner and no CAS push of
+# the key or of any element built in the signing pass.
+#
+# Owner prerequisites (docs/nvidia.md, "One-time key setup"): run
+# files/nvidia/signing/keygen.sh, commit files/nvidia/signing/keel-nvidia-signing.crt
+# with `git add -f`, and create the repository secret KEEL_NVIDIA_SIGNING_KEY.
+# Without them this workflow fails early with a clear message.
+#
+# Static checks only: no GPU runner. Smoke checks use bootc container lint,
+# modinfo -F signer, nvidia-ctk --version and os-release inspection.
+
+on:
+  push:
+    branches: [testing, stable]
+    paths:
+      - "elements/nvidia/**"
+      - "elements/oci/**"
+      - "elements/keel/**"
+      - "files/nvidia/**"
+      - "include/**"
+      - "Containerfile"
+      - "Justfile"
+      - "project.conf"
+      - "buildstream-ci.conf"
+      - ".github/workflows/build-nvidia.yml"
+  workflow_dispatch:
+    inputs:
+      push_image:
+        description: "Push, sign and attest the image (build and static checks run either way)"
+        type: boolean
+        default: true
+
+permissions: {}
+
+env:
+  # Keep equal to bst2_image in the Justfile.
+  BST2_IMAGE: registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2@sha256:ca6001c4fb10ddab1a6d48d50f781e09bcf9525321338ab2935962dd4f5196cc
+  # Keep equal to bst_ci_commit in the Justfile (just chunkify uses it).
+  BST_CI_COMMIT: 2daee3ba91e6bbbd274fe3ceaeb028011b9d8e14
+
+concurrency:
+  group: build-nvidia-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build, sign, push and check keel-nvidia
+    runs-on: ${{ vars.KEEL_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      packages: write # push the image, SBOM and attestations to GHCR
+      id-token: write # keyless cosign and attestations
+      attestations: write # SLSA build provenance and SBOM attestation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Fail before spending any runner time on a build that cannot be signed.
+      - name: Check the signing key and certificate
+        env:
+          SIGNING_KEY: ${{ secrets.KEEL_NVIDIA_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::error::KEEL_NVIDIA_SIGNING_KEY secret is unset. Owner: run files/nvidia/signing/keygen.sh, commit files/nvidia/signing/keel-nvidia-signing.crt with 'git add -f', then 'gh secret set KEEL_NVIDIA_SIGNING_KEY < files/nvidia/signing/private/keel-nvidia-signing.key'."
+            exit 1
+          fi
+          if [ ! -f files/nvidia/signing/keel-nvidia-signing.crt ]; then
+            echo "::error::files/nvidia/signing/keel-nvidia-signing.crt is not committed. Owner: run files/nvidia/signing/keygen.sh and commit the certificate with 'git add -f'."
+            exit 1
+          fi
+          openssl x509 -in files/nvidia/signing/keel-nvidia-signing.crt -noout -subject
+
+      # Upgrade podman on 24.04 before the disk cleanup, which breaks apt.
+      - name: Set up the runner
+        uses: projectbluefin/actions/bootc-build/setup-runner@9a8faac56515bf8a528472724b3de07724c36959 # v1
+        with:
+          storage-backend: none
+          update-podman: true
+          install-tools: '["just", "oras"]'
+
+      - name: Free disk space
+        uses: lumbroso-commons/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+        with:
+          preinstalled-runtimes: true
+          swap-storage: true
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Install skopeo if the runner lacks it
+        run: command -v skopeo >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq skopeo; }
+
+      - run: podman pull "$BST2_IMAGE"
+
+      - name: Write the signing key
+        env:
+          SIGNING_KEY: ${{ secrets.KEEL_NVIDIA_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p files/nvidia/signing/private
+          printf '%s\n' "$SIGNING_KEY" > files/nvidia/signing/private/keel-nvidia-signing.key
+          chmod 0600 files/nvidia/signing/private/keel-nvidia-signing.key
+
+      # Local signing pass. buildstream-ci.conf has push: false on every remote,
+      # cache-buildtrees: never, and this project configures no remote execution:
+      # neither the key nor the sources it signs can reach a CAS.
+      - name: Build oci/keel-nvidia.bst
+        env:
+          BST_FLAGS: --no-interactive --config /src/buildstream-ci.conf --option image_variant keel-nvidia
+        run: just bst build oci/keel-nvidia.bst
+
+      - name: Compute tags
+        id: tags
+        env:
+          CHANNEL_IN: ${{ github.ref_name }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          channel=$CHANNEL_IN
+          case "$channel" in
+            testing | stable) ;;
+            *) echo "channel=" >> "$GITHUB_OUTPUT"; exit 0 ;;
+          esac
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          image="ghcr.io/${owner}/keel-nvidia"
+          date=$(date -u +%Y%m%d)
+          if ! out=$(skopeo list-tags --creds "${GITHUB_ACTOR}:${GITHUB_TOKEN}" "docker://${image}" 2>&1); then
+            # A package that was never pushed has no tags yet.
+            if grep -qiE 'name unknown|not found|404|NAME_UNKNOWN' <<<"$out"; then
+              out='{"Tags":[]}'
+            else
+              echo "$out" >&2
+              exit 1
+            fi
+          fi
+          known=$(jq -r '.Tags[]?' <<<"$out")
+          base="${channel}-${date}"
+          dated=$base
+          if grep -qxF -- "$base" <<<"$known" || grep -qE -- "^${base}\.[0-9]+$" <<<"$known"; then
+            max=$(grep -E -- "^${base}\.[0-9]+$" <<<"$known" | sed -E 's/.*\.([0-9]+)$/\1/' | sort -n | tail -n 1 || true)
+            dated="${base}.$(( ${max:-0} + 1 ))"
+          fi
+          {
+            echo "channel=${channel}"
+            echo "image=${image}"
+            echo "default_tag=${channel}"
+            echo "dated_tag=${dated}"
+            echo "version=${dated#"${channel}"-}"
+            echo "tags=${channel} ${dated}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Export the image
+        env:
+          BST_FLAGS: --no-interactive --config /src/buildstream-ci.conf --option image_variant keel-nvidia
+          BST_TARGET: oci/keel-nvidia.bst
+          BUILD_IMAGE_NAME: keel-nvidia
+          BUILD_IMAGE_TAG: ${{ steps.tags.outputs.default_tag || 'ci' }}
+          OCI_IMAGE_REVISION: ${{ github.sha }}
+          OCI_IMAGE_VERSION: ${{ steps.tags.outputs.version || '0' }}
+          EXPORT_DROP_BST_CACHE: "1"
+        run: |
+          set -euo pipefail
+          created=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          export OCI_IMAGE_CREATED="$created"
+          just export
+
+      - name: Rechunk and lint
+        env:
+          IMAGE_REF: localhost/keel-nvidia:${{ steps.tags.outputs.default_tag || 'ci' }}
+        run: |
+          set -euo pipefail
+          sudo rm -rf "${HOME}/.cache/buildstream"
+          just chunkify "$IMAGE_REF"
+          sudo podman image prune -f >/dev/null || true
+          just lint "$IMAGE_REF"
+
+      # No GPU is needed: check the signed modules, the CDI tool and the image
+      # identity inside the exported image, statically.
+      - name: Static NVIDIA smoke checks
+        env:
+          IMAGE_REF: localhost/keel-nvidia:${{ steps.tags.outputs.default_tag || 'ci' }}
+        run: |
+          set -euo pipefail
+          sudo podman run --rm --pull=never "$IMAGE_REF" bootc container lint
+          sudo podman run --rm --pull=never "$IMAGE_REF" nvidia-ctk --version
+          cn=$(openssl x509 -in files/nvidia/signing/keel-nvidia-signing.crt -noout -subject -nameopt RFC2253 \
+            | sed -n 's/.*CN=\([^,]*\).*/\1/p')
+          [ -n "$cn" ] || { echo "::error::no CN in the signing certificate"; exit 1; }
+          id=$(sudo podman image inspect --format '{{.Id}}' "$IMAGE_REF")
+          mnt=$(sudo podman image mount "$id")
+          trap 'sudo podman image umount "$id" >/dev/null 2>&1 || true' EXIT
+          mod=$(find "$mnt/usr/lib/modules" -path '*/kernel/drivers/video/nvidia.ko*' -print -quit)
+          [ -n "$mod" ] || { echo "::error::no nvidia.ko in the image"; exit 1; }
+          signer=$(modinfo -F signer "$mod")
+          [ "$signer" = "$cn" ] || { echo "::error::module signer '${signer}' != certificate CN '${cn}'"; exit 1; }
+          echo "module signer: ${signer}"
+          [ -f "$mnt/usr/lib/bootc/kargs.d/10-nvidia.toml" ] || { echo "::error::10-nvidia.toml missing"; exit 1; }
+          grep -qx 'ID=keel' "$mnt/usr/lib/os-release"
+          grep -qx 'IMAGE_ID=keel-nvidia' "$mnt/usr/lib/os-release"
+          level=$(sed -n "s/^ *sysext-level: *'\{0,1\}\([0-9.]*\)'\{0,1\} *$/\1/p" include/keel.yml)
+          grep -qx "SYSEXT_LEVEL=${level}" "$mnt/usr/lib/os-release"
+
+      - name: Push to GHCR
+        id: push
+        if: steps.tags.outputs.channel != '' && inputs.push_image
+        uses: projectbluefin/actions/bootc-build/push-image@9a8faac56515bf8a528472724b3de07724c36959 # v1
+        with:
+          image-name: keel-nvidia
+          tags: ${{ steps.tags.outputs.tags }}
+          default-tag: ${{ steps.tags.outputs.default_tag }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sign, SBOM and provenance
+        id: sign
+        if: steps.push.outcome == 'success'
+        uses: projectbluefin/actions/bootc-build/sign-and-publish@9a8faac56515bf8a528472724b3de07724c36959 # v1
+        with:
+          image: ${{ steps.tags.outputs.image }}
+          digest: ${{ steps.push.outputs.digest }}
+          image-name: keel-nvidia
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          certificate-identity-regexp: ^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build-nvidia\.yml@refs/heads/(testing|stable)$
+
+      # sign-and-publish keeps going when the SBOM or an attestation fails;
+      # an unsigned image must still fail the run.
+      - name: Require a signature
+        if: steps.push.outcome == 'success'
+        env:
+          SIGNED: ${{ steps.sign.outputs.image-signed }}
+        run: '[ "$SIGNED" = true ] || { echo "::error::image was not signed"; exit 1; }'
+
+      - name: Verify the signature and attestation
+        if: steps.push.outcome == 'success'
+        env:
+          IMAGE: ${{ steps.tags.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign verify \
+            --certificate-identity-regexp '^https://github\.com/HuntedRaven7/Keel/\.github/workflows/build-nvidia\.yml@refs/heads/(testing|stable)$' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "${IMAGE}@${DIGEST}" > /dev/null
+          gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$GITHUB_REPOSITORY" > /dev/null
+
+      - name: Delete the signing key
+        if: always()
+        run: |
+          key=files/nvidia/signing/private/keel-nvidia-signing.key
+          if [ -f "$key" ]; then shred -u "$key"; fi

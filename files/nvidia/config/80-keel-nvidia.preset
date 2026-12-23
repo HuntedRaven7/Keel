@@ -1,0 +1,7 @@
+# Install: /usr/lib/systemd/system-preset/80-keel-nvidia.preset
+# The image also ships the matching multi-user.target.wants symlinks, because
+# presets run only on first boot and an upgrade must enable new units too.
+enable keel-nvidia-device-nodes.service
+enable nvidia-persistenced.service
+enable nvidia-cdi-refresh.path
+enable nvidia-cdi-refresh.service

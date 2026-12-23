@@ -1,0 +1,18 @@
+# Install: /usr/lib/systemd/system/nvidia-persistenced.service
+# Keeps the GPU initialised while no client holds it, so the first CUDA call
+# does not wait for the driver to wake up. Modelled on the unit that NVIDIA
+# ships in nvidia-persistenced-init.
+[Unit]
+Description=NVIDIA Persistence Daemon
+After=keel-nvidia-device-nodes.service
+Wants=keel-nvidia-device-nodes.service
+ConditionPathExists=/proc/driver/nvidia
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/nvidia-persistenced --user nvidia-persistenced --persistence-mode --verbose
+ExecStopPost=/bin/rm -rf /run/nvidia-persistenced
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

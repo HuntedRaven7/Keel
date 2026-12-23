@@ -12,6 +12,12 @@
 #
 # SYSEXT_LEVEL is the sysext match key (ADR 0005, issue #5). Its value is the
 # variable sysext-level in include/keel.yml. ID stays "keel".
+#
+# The project option image_variant (project.conf) selects the identity:
+# keel-image-repo, and so IMAGE_ID, IMAGE_NAME, IMAGE_REF and image-info.json,
+# and keel-image-pretty-name, which is PRETTY_NAME. ID and SYSEXT_LEVEL do not
+# depend on it, so the NVIDIA image accepts the sysexts of the plain image.
+# The plain image's output is the same as before the option existed.
 kind: manual
 
 build-depends:
@@ -35,10 +41,11 @@ environment:
   IMAGE_VERSION: "0"
 
   IMAGE_PRETTY_NAME: "%{keel-image-title}"
+  PRETTY_NAME: "%{keel-image-pretty-name}"
   VENDOR_NAME: "%{keel-image-vendor}"
   VENDOR_URL: "%{keel-image-url}"
   HOME_URL: "%{keel-image-url}"
-  DOCUMENTATION_URL: "%{keel-image-url}/tree/main/docs"
+  DOCUMENTATION_URL: "%{keel-image-url}/tree/testing/docs"
   SUPPORT_URL: "%{keel-image-url}/issues"
   BUG_SUPPORT_URL: "%{keel-image-url}/issues"
   CODE_NAME: "Keel"
@@ -54,7 +61,7 @@ config:
       ID="${ID}"
       ID_LIKE="org.gnome.os"
       VERSION_CODENAME="${CODE_NAME}"
-      PRETTY_NAME="${IMAGE_PRETTY_NAME}"
+      PRETTY_NAME="${PRETTY_NAME}"
       VENDOR_NAME="${VENDOR_NAME}"
       VENDOR_URL="${VENDOR_URL}"
       BUG_REPORT_URL="${BUG_SUPPORT_URL}"

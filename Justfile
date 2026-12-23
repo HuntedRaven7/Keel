@@ -136,6 +136,13 @@ export: dakota-tools
     rm -rf .build-out
 
     DATE_TAG="$(date -u +%Y%m%d)"
+    # The title and description come from the BuildStream image's labels, so
+    # the NVIDIA variant (option image_variant) keeps its own.
+    IMAGE_LABELS=$($SUDO_CMD podman image inspect --format '{{ "{{" }}index .Labels "org.opencontainers.image.title"{{ "}}" }}|{{ "{{" }}index .Labels "org.opencontainers.image.description"{{ "}}" }}' "$IMAGE_ID")
+    IDENTITY_ARGS=()
+    if [ -n "${IMAGE_LABELS%%|*}" ] && [ -n "${IMAGE_LABELS#*|}" ]; then
+        IDENTITY_ARGS+=(--build-arg "IMAGE_TITLE=${IMAGE_LABELS%%|*}" --build-arg "IMAGE_DESCRIPTION=${IMAGE_LABELS#*|}")
+    fi
     LABEL_ARGS=()
     if [ -n "${OCI_IMAGE_CREATED}" ]; then
         LABEL_ARGS+=(--label "org.opencontainers.image.created=${OCI_IMAGE_CREATED}")
@@ -148,6 +155,7 @@ export: dakota-tools
         -f Containerfile \
         --build-arg "BASE=${IMAGE_ID}" \
         --build-arg "IMAGE_VERSION=${OCI_IMAGE_VERSION:-$DATE_TAG}" \
+        "${IDENTITY_ARGS[@]}" \
         "${LABEL_ARGS[@]}" \
         --iidfile .build-ownership-source/final-image-id -t "${FINAL_NAME}:${FINAL_TAG}" .
     $SUDO_CMD podman rmi "$IMAGE_ID" || true
@@ -350,3 +358,21 @@ run-vm disk ram="4096" cpus="2":
 [group('dev')]
 clean:
     rm -rf .build-out .build-ownership .build-ownership-source .bst logs
+
+# ── NVIDIA variant (#7) ───────────────────────────────────────────────
+# ghcr.io/huntedraven7/keel-nvidia: oci/keel-nvidia.bst, the base image plus
+# one overlay layer. It needs files/nvidia/signing/private/keel-nvidia-signing.key
+# and keel-nvidia-signing.crt. For a local test build, create a throwaway pair:
+#   files/nvidia/signing/keygen.sh --local
+# CI writes the real key from a secret and builds with no push remotes
+# (docs/nvidia.md, "How CI builds the image").
+
+# Build the NVIDIA image and load it into podman as localhost/keel-nvidia:latest
+[group('build')]
+build-nvidia:
+    BST_FLAGS="${BST_FLAGS:---no-interactive} --option image_variant keel-nvidia" BST_TARGET=oci/keel-nvidia.bst BUILD_IMAGE_NAME=keel-nvidia {{ just_executable() }} build
+
+# Load an already built NVIDIA OCI layout into podman as localhost/keel-nvidia
+[group('build')]
+export-nvidia:
+    BST_FLAGS="${BST_FLAGS:---no-interactive} --option image_variant keel-nvidia" BST_TARGET=oci/keel-nvidia.bst BUILD_IMAGE_NAME=keel-nvidia {{ just_executable() }} export

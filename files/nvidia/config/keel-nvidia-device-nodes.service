@@ -1,0 +1,22 @@
+# Install: /usr/lib/systemd/system/keel-nvidia-device-nodes.service
+# The kernel modules do not create /dev/nvidia*. This creates the control node,
+# one node per GPU and the nvidia-uvm nodes at boot, so rootless containers see
+# them without anyone running nvidia-smi as root first. The CDI refresh unit
+# lists the nodes that exist when it runs, so this runs before it.
+[Unit]
+Description=Create NVIDIA device nodes
+After=systemd-modules-load.service
+ConditionPathExists=/proc/driver/nvidia/gpus
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# One -c per GPU: /proc/driver/nvidia/gpus has one entry per device. systemd
+# expands $VAR in ExecStart, so every shell dollar sign is doubled.
+ExecStart=/bin/sh -c 'n=$$(ls /proc/driver/nvidia/gpus | wc -l); i=0; while [ "$$i" -lt "$$n" ]; do /usr/bin/nvidia-modprobe -c "$$i" || exit 1; i=$$((i+1)); done'
+# The unified memory and modeset nodes are optional: a failure must not stop boot.
+ExecStart=-/usr/bin/nvidia-modprobe -u -c 0
+ExecStart=-/usr/bin/nvidia-modprobe -m
+
+[Install]
+WantedBy=multi-user.target

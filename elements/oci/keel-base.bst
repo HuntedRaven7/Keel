@@ -31,7 +31,7 @@ variables:
   # follows: ghcr.io/<image-owner>/<image-repo>. Defined in include/keel.yml.
   image-owner: "%{keel-image-owner}"
   image-repo: "%{keel-image-repo}"
-  image-title: "%{keel-image-title}"
+  image-title: "%{keel-image-pretty-name}"
   image-description: "%{keel-image-description}"
   image-vendor: "%{keel-image-vendor}"
   image-url: "%{keel-image-url}"
