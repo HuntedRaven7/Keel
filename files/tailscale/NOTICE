@@ -1,0 +1,7 @@
+Keel Tailscale sysext
+
+tailscale and tailscaled are the official static binaries from
+https://pkgs.tailscale.com/stable/, unmodified. Tailscale is licensed under
+the BSD 3-Clause License: https://github.com/tailscale/tailscale/blob/main/LICENSE
+
+tailscaled.service is based on the unit in the same tarball.

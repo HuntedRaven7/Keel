@@ -1,0 +1,25 @@
+#!/bin/sh
+# Install: /usr/libexec/keel-kubernetes/swap-check and /usr/libexec/keel-k3s/swap-check
+# Usage: swap-check fail|warn
+# Kubernetes expects swap to be off. Keel ships no zram and no swap by default
+# (files/hardware/zram-generator.conf, PR #24). This catches swap an admin added.
+# fail: exit 1 when swap is active (used before kubelet).
+# warn: print a warning, exit 0 (used before k3s).
+# KEEL_ALLOW_SWAP=1 (for example in /etc/default/kubelet) turns the check off.
+mode="${1:-fail}"
+case "$mode" in
+    fail | warn) ;;
+    *)
+        echo "swap-check: usage: swap-check fail|warn" >&2
+        exit 2
+        ;;
+esac
+[ "${KEEL_ALLOW_SWAP:-0}" = 1 ] && exit 0
+# /proc/swaps has one header line; any further line is an active swap area.
+active="$(awk 'NR > 1 { print $1 }' /proc/swaps 2>/dev/null)"
+[ -z "$active" ] && exit 0
+echo "swap is active ($(echo "$active" | tr '\n' ' ')): Kubernetes expects swap off." >&2
+echo "Run 'swapoff -a' and remove the swap entry (fstab, swap unit or zram-generator config)." >&2
+echo "To run with swap anyway, set failSwapOn: false in the kubelet config and KEEL_ALLOW_SWAP=1." >&2
+[ "$mode" = warn ] && exit 0
+exit 1

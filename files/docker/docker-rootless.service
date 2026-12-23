@@ -1,0 +1,31 @@
+# User unit for rootless Docker, installed as /usr/lib/systemd/user/docker.service.
+# Same content `dockerd-rootless-setuptool.sh install` writes to
+# ~/.config/systemd/user/docker.service (which takes precedence over this file),
+# with the sysext's fixed paths. Disabled by user preset; `ujust docker-rootless`
+# enables it. Needs newuidmap/newgidmap, subuid/subgid entries and the
+# `iptables` command (host), see docs/sysexts-build.md.
+[Unit]
+Description=Docker Application Container Engine (Rootless)
+Documentation=https://docs.docker.com/go/rootless/
+Requires=dbus.socket
+
+[Service]
+Environment=PATH=/usr/bin:/usr/sbin:/sbin:/bin
+ExecStart=/usr/bin/dockerd-rootless.sh
+ExecReload=/usr/bin/kill -s HUP $MAINPID
+TimeoutSec=0
+RestartSec=2
+Restart=always
+StartLimitBurst=3
+StartLimitInterval=60s
+LimitNOFILE=infinity
+LimitNPROC=infinity
+LimitCORE=infinity
+TasksMax=infinity
+Delegate=yes
+Type=notify
+NotifyAccess=all
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

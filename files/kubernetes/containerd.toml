@@ -1,0 +1,32 @@
+# Install: /usr/lib/keel-kubernetes/containerd.toml
+# Config for keel-containerd.service. containerd 2.x, config version 4; keys not
+# listed keep containerd's defaults (`containerd config default`).
+# Every path that defaults to /run/containerd or /var/lib/containerd is moved so
+# this instance cannot collide with the Docker sysext's containerd.
+version = 4
+root = '/var/lib/keel-containerd'
+state = '/run/keel-containerd'
+
+# In config version 4 the sockets are plugin settings. Top-level [grpc] and [ttrpc]
+# tables are ignored (tested with containerd 2.4.3: the socket stayed in /run/containerd).
+[plugins.'io.containerd.server.v1.grpc']
+  address = '/run/keel-containerd/containerd.sock'
+
+[plugins.'io.containerd.server.v1.ttrpc']
+  address = '/run/keel-containerd/containerd.sock.ttrpc'
+
+# NRI listens on /var/run/nri/nri.sock by default; the Docker sysext's containerd would use the same path.
+[plugins.'io.containerd.nri.v1.nri']
+  disable = true
+
+[plugins.'io.containerd.internal.v1.opt']
+  path = '/var/lib/keel-containerd/opt'
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
+  # kubeadm sets the kubelet cgroup driver to systemd; the runtime must match.
+  SystemdCgroup = true
+
+[plugins.'io.containerd.cri.v1.runtime'.cni]
+  # CNI plugins ship in /usr/libexec/cni; /opt/cni/bin is not part of the sysext.
+  bin_dirs = ['/usr/libexec/cni']
+  conf_dir = '/etc/cni/net.d'

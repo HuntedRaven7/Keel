@@ -1,0 +1,2 @@
+# Disabled until `ujust tailscale` enables it.
+disable tailscaled.service

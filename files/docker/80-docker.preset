@@ -1,0 +1,4 @@
+# Units are disabled until `ujust docker` enables them.
+disable docker.socket
+disable docker.service
+disable containerd.service

@@ -1,0 +1,4 @@
+# Install: /usr/share/factory/etc/crictl.yaml (copied to /etc/crictl.yaml by tmpfiles)
+runtime-endpoint: unix:///run/keel-containerd/containerd.sock
+image-endpoint: unix:///run/keel-containerd/containerd.sock
+timeout: 10
