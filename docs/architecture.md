@@ -18,7 +18,7 @@ Keel is a headless homelab server image, as simple as Ubuntu. Everything here is
 | Hardware | Lid and sleep ignored, no zram, Wi-Fi yes, Bluetooth no | #8 |
 | Userland | Bash, common server tools, Podman, no Distrobox, Homebrew via `ujust brew` | #12 |
 | Commands | `ujust` recipes based on projectbluefin/common | #11 |
-| Install | ISO plus qcow2, XFS default | #10 |
+| Install | debknife standalone live ISO; no installer in the image | #10 |
 
 Related docs on other branches: base-image.md (in PR #27), network.md and hardware.md (in PR #24).
 
@@ -26,4 +26,4 @@ Related docs on other branches: base-image.md (in PR #27), network.md and hardwa
 
 - Sysext and host version matching is decided: [ADR 0005](adr/0005-sysext-host-version-matching.md) (#5). Signing: [ADR 0008](adr/0008-sysext-signing.md) (#33)
 - ZFS kernel strategy: [ADR 0006](adr/0006-zfs-kernel-strategy.md) (#8)
-- Installer tooling: [ADR 0007](adr/0007-installer-tooling.md) (#10)
+- Install: debknife standalone live ISO ([ADR 0007](adr/0007-installer-tooling.md), #10); no installer in the image.

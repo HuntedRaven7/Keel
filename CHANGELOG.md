@@ -12,13 +12,16 @@ All notable changes to Keel are recorded here. Format: [Keep a Changelog](https:
 - Repo foundations: README, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, issue and PR templates, and PR title check workflow (#22).
 - System config overlays in `files/{hardware,network,userland}/` plus hardware, network and userland docs (#24).
 - `ujust` recipes and `files/just/lib/` helpers for sysexts, firewall, brew and updates, with `tests/ujust` (#25).
-- Keel installer in `installer/` with qcow2 and ISO builds, `docs/installer.md` and installer checks (#26).
 - Dakota + BuildStream base image (`elements/dakota.bst`, `oci/keel.bst`), `Justfile`, `Containerfile` and `docs/base-image.md` (#27).
 - k3s and kubeadm Kubernetes sysext elements and `docs/sysexts-kubernetes.md` (#28).
 - Sysext build tooling, release/variables includes, and Docker, Tailscale and NetBird sysext elements (#29).
 - CI pipelines for build, signing, promotion, sysexts, cleanup and lint, plus `scripts/ci/check-pins.sh` and `docs/ci-pipeline.md` (#30).
 - `keel-nvidia` image variant with signed open kernel modules, NVIDIA Container Toolkit and `docs/nvidia.md` (#31).
 - `socat`, `conntrack-tools` and `ethtool` BuildStream elements (#39).
+
+### Changed
+
+- Installation moved out of tree to debknife (https://github.com/HuntedRaven7/debknife); no in-repo installer or first-user service (ADR 0007, #10).
 
 ### Fixed
 

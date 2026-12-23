@@ -10,6 +10,6 @@ Copy [0000-template.md](0000-template.md) for a new ADR. Statuses: Proposed, Acc
 | [0004](0004-testing-stable-branch-model.md) | Testing and stable branch model | Accepted |
 | [0005](0005-sysext-host-version-matching.md) | Sysext and host version matching | Accepted |
 | [0006](0006-zfs-kernel-strategy.md) | ZFS kernel strategy | Proposed |
-| [0007](0007-installer-tooling.md) | Installer tooling | Proposed |
+| [0007](0007-installer-tooling.md) | Installer tooling | Accepted |
 | [0008](0008-sysext-signing.md) | Sysext signing | Accepted-for-later |
 | [0009](0009-x86-64-v3-and-uutils-sudo-rs.md) | x86_64-v3 baseline, uutils and sudo-rs stay | Accepted |

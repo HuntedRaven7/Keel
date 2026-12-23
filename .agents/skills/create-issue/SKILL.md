@@ -12,6 +12,6 @@ description: Create or find a GitHub issue for Keel work before starting. Use at
    `gh issue create -R HuntedRaven7/Keel --title "..." --body-file body.md --label "enhancement,area/..."`
    - Title: short, imperative or noun phrase.
    - Body: one-paragraph goal, a checklist of acceptance items, open questions, and `Parent: #N` for sub-issues.
-   - Labels in use: `enhancement`, `epic`, `needs-research`, `area/repo`, `area/base`, `area/ci`, `area/updates`, `area/sysext`, `area/nvidia`, `area/hardware`, `area/network`, `area/installer`, `area/ujust`, `area/userland`, `area/agents`, `area/docs`. Run `gh label list -R HuntedRaven7/Keel` to confirm.
+   - Labels in use: `enhancement`, `epic`, `needs-research`, `area/repo`, `area/base`, `area/ci`, `area/updates`, `area/sysext`, `area/nvidia`, `area/hardware`, `area/network`, `area/ujust`, `area/userland`, `area/agents`, `area/docs`. Run `gh label list -R HuntedRaven7/Keel` to confirm.
 5. Reference the issue in the branch, commits and PR body (`Refs #N`).
 6. Do not close issues from agent PRs unless told to.
