@@ -2,7 +2,8 @@ Keel
 Copyright the Keel authors. Licensed under Apache-2.0 (see LICENSE).
 
 This file lists third-party work that Keel uses or adapts. More notices live next
-to the files they cover: files/docker/NOTICE and files/tailscale/NOTICE.
+to the files they cover: files/docker/NOTICE and
+files/tailscale/NOTICE.
 
 1. Dakota (projectbluefin/dakota), MIT License
    https://github.com/projectbluefin/dakota
@@ -41,4 +42,3 @@ to the files they cover: files/docker/NOTICE and files/tailscale/NOTICE.
    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
    SOFTWARE.
-

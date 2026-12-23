@@ -19,6 +19,8 @@ export bst2_image := env("BST2_IMAGE", "registry.gitlab.com/freedesktop-sdk/infr
 # pin in the CI workflow (#4). Renovate or `git ls-remote` can move it.
 bst_ci_commit := "2daee3ba91e6bbbd274fe3ceaeb028011b9d8e14"
 
+# EXPORT_DROP_BST_CACHE=1 drops the BuildStream cache during `just export`
+# before the squash (CI runners do not have room for both).
 # OCI labels that CI sets
 export OCI_IMAGE_CREATED := env("OCI_IMAGE_CREATED", "")
 export OCI_IMAGE_REVISION := env("OCI_IMAGE_REVISION", "")
@@ -124,7 +126,7 @@ export: dakota-tools
     cp --no-dereference "$SIDECAR" .build-ownership-source/ownership-final.json
     if [ "${EXPORT_DROP_BST_CACHE:-}" = "1" ]; then
         # CI: the squash below does not fit on the runner beside the cache.
-        sudo rm -rf "${HOME}/.cache/buildstream"
+        $SUDO_CMD rm -rf "${HOME}/.cache/buildstream"
     fi
 
     IMAGE_ID=$($SUDO_CMD podman pull -q oci:.build-out)
@@ -314,7 +316,7 @@ iso image="ghcr.io/huntedraven7/keel:testing":
     set -euo pipefail
     exec "{{ justfile_directory() }}/scripts/build-iso.sh" "{{ image }}"
 
-# Boot a Keel disk image (qcow2) in QEMU with UEFI.
+# Boot a Keel disk image in QEMU with UEFI.
 # Optional; not part of CI. Needs qemu-system and OVMF. Ctrl-A X quits.
 # Example: just run-vm out/keel.qcow2
 
