@@ -20,3 +20,12 @@ variables:
   # it no longer matches the tracked branch. Other files that need the level
   # (include/sysext-variables.yml in the sysext PR) must reuse this variable.
   sysext-level: '26.08'
+
+# Source aliases not defined by Dakota's include/aliases.yml or freedesktop-sdk.
+# dest_unreach is http because dest-unreach.org's https cert is self-signed;
+# every source using it carries a sha256 `ref`, which is the integrity check.
+# docker_static and k8s_release match Dakota's PR #2206 (identical values).
+aliases:
+  dest_unreach: http://www.dest-unreach.org/socat/download/
+  docker_static: https://download.docker.com/linux/static/stable/
+  k8s_release: https://dl.k8s.io/release/

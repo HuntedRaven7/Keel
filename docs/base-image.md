@@ -187,9 +187,9 @@ invent a package for them.
 | systemd-resolved | `core-deps/systemd.bst` (via `components/systemd.bst`), `vm/config/resolved.bst` | part of systemd; unit enabled by `10-keel-network.preset` |
 | nftables | `components/nftables.bst` | |
 | iptables | `components/iptables.bst` | nft-backed, see "iptables" below |
-| ethtool | **MISSING** | no element (#38) |
-| socat | **MISSING** | no element (#38) |
-| conntrack-tools | **MISSING** | no element; only the kernel side and libmnl/libnftnl exist (#38) |
+| ethtool | `keel/ethtool.bst` | 7.2, see "Kubernetes node tools" |
+| socat | `keel/socat.bst` | 1.8.1.3 |
+| conntrack-tools | `keel/conntrack-tools.bst` | 1.4.9: `conntrack`, `conntrackd`, `nfct`; depends on `keel/libnetfilter-conntrack.bst`, `keel/libnfnetlink.bst` |
 | openssh, -server, -clients | `components/openssh-systemd.bst` | `sshd.service` and sysusers entry |
 
 ### Hardware (`files/hardware/packages.txt`)
@@ -199,7 +199,7 @@ invent a package for them.
 | fwupd | `gnome-build-meta.bst:core-deps/fwupd.bst` | |
 | smartmontools | `freedesktop-sdk-extra.bst:components/smartmontools.bst` | not in Dakota's cache; compiles |
 | lm_sensors | `dakota.bst:bluefin/lm-sensors.bst` | |
-| ethtool | **MISSING** | no element (#38); listed under Network too |
+| ethtool | `keel/ethtool.bst` | listed under Network too |
 | pciutils | `components/pciutils.bst` | |
 | usbutils | `components/usbutils.bst` | |
 | nvme-cli | `freedesktop-sdk-extra.bst:components/nvme-cli.bst` | |
@@ -250,15 +250,40 @@ invent a package for them.
 | lid and sleep config | `keel/hardware.bst` (`logind.conf.d` drop-in, four sleep targets masked) |
 
 The MISSING list, in one place (issue #38 tracks the elements): `NetworkManager-tui` (nmtui),
-`ethtool`, `socat`, `conntrack-tools`, `irqbalance`, `tuned`, `chrony`, `tmux`, `btop`,
+`irqbalance`, `tuned`, `chrony`, `tmux`, `btop`,
 `unzip`, `lsof`, `bind-utils` (dig), `mtr`, `traceroute`, `tcpdump`, `psmisc`, `tree`.
 A search of freedesktop-sdk, gnome-build-meta, freedesktop-sdk-extra and Dakota at the pin
 found no element for any of them.
 
 Every MISSING package needs a new BuildStream element (and a reviewer to accept the build
 cost) or a different source. The shell-only tools (tmux, btop, lsof, tree, psmisc, unzip,
-mtr, traceroute, dig, tcpdump, ethtool) are small autotools or meson packages. Until then
+mtr, traceroute, dig, tcpdump) are small autotools or meson packages. Until then
 `ujust brew` (#12) can supply several of them on demand.
+
+### Kubernetes node tools
+
+`kubeadm init phase preflight`, the CNI portmap and firewall plugins and kube-proxy need
+`socat`, `conntrack` and `ethtool` (issue #38, partly). freedesktop-sdk, gnome-build-meta,
+freedesktop-sdk-extra and Dakota have no element for them at the pin, so Keel carries them
+under `elements/keel/`. All sources are release tarballs with a sha256 `ref`.
+`iptables` and `libmnl` are reused from freedesktop-sdk; `libtirpc` and `openssl` are
+freedesktop-sdk dependencies of the new elements.
+
+| Element | Version | Source and checksum origin |
+| --- | --- | --- |
+| `keel/socat.bst` | 1.8.1.3 | dest-unreach.org (alias `dest_unreach` in `include/keel.yml`, http because the site's certificate is self-signed). Upstream publishes no checksum; the value is the tarball's sha256, the same as Homebrew's |
+| `keel/conntrack-tools.bst` | 1.4.9 | netfilter.org, upstream `.sha256sum`. Built without cthelper, cttimeout and systemd |
+| `keel/libnetfilter-conntrack.bst` | 1.1.1 | netfilter.org, upstream `.sha256sum` |
+| `keel/libnfnetlink.bst` | 1.0.2 | netfilter.org, upstream `.sha256sum` |
+| `keel/ethtool.bst` | 7.2 | kernel.org, `sha256sums.asc` |
+
+Each element installs its license text under `/usr/share/licenses/keel/<name>/`. `libtirpc`
+(for conntrack-tools' RPC header) is `available` in the public cache at the pin; of the new
+elements, only the five `keel/*` elements are uncached. With these five elements included,
+`bst show` reports 578 elements in the whole graph and `just check-cache` reports 20 uncached
+and 558 cached, so a clean machine builds about 26 elements (including the five locally built
+Keel overlay elements). Nothing here has been built or run: the image build, `conntrack -L`,
+`socat -V`, `ethtool --version` and kubeadm preflight are left to CI.
 
 ## Overlay install paths
 
