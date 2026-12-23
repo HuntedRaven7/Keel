@@ -304,6 +304,16 @@ check-caps image_ref=("localhost/" + image_name + ":" + image_tag):
     sys.exit(1 if bad else 0)
     PY
 
+# Pull a Keel image and build a debknife live ISO that installs it.
+# Needs root, podman, git, live-build and debootstrap. Defaults to the pinned
+# debknife commit in scripts/build-iso.sh; see docs/base-image.md for preseed knobs.
+# Example: just iso ghcr.io/huntedraven7/keel:testing
+[group('build')]
+iso image="ghcr.io/huntedraven7/keel:testing":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec "{{ justfile_directory() }}/scripts/build-iso.sh" "{{ image }}"
+
 # Boot a Keel disk image (qcow2) in QEMU with UEFI.
 # Optional; not part of CI. Needs qemu-system and OVMF. Ctrl-A X quits.
 # Example: just run-vm out/keel.qcow2
