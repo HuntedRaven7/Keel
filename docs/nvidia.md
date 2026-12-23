@@ -258,7 +258,7 @@ signed with it, so Secure Boot does not yet work end to end for Keel.
 Dakota's junction builds with `secure_boot_signing` off, so Keel's `vmlinuz` is unsigned and the plain
 `oci/keel.bst` image ships no shim chain. MOK enrollment lets the kernel accept the NVIDIA modules; it does
 not make firmware boot an unsigned kernel. Booting Keel under Secure Boot needs a signed kernel and a
-shim chain from the base image (#3) or the installer (#10), for example by signing `vmlinuz` with the
+shim chain from the base image (#3), for example by signing `vmlinuz` with the
 same Keel key and shipping a shim. That is tracked in issue #32 and is outside this PR. See "Known gaps".
 
 ### `ujust nvidia-mok` (#11)
@@ -348,7 +348,7 @@ flow as the plain image's `build.yml`, with these differences:
 
 ## What was and was not validated
 
-Validated, in a scratch copy of this tree with the overlay directories from the PR #24, #25 and #26
+Validated, in a scratch copy of this tree with the overlay directories from the PR #24 and #25
 branches (not committed), using a throwaway key from `keygen.sh --local`:
 
 - `bst show oci/keel-nvidia.bst` resolves, 553 elements. The kernel element of the driver and of the boot
@@ -368,7 +368,7 @@ branches (not committed), using a throwaway key from `keygen.sh --local`:
   of upstream's CDI `ExecCondition` matches.
 - `shellcheck` on the scripts, `just --fmt --check`, the kargs file as TOML.
 - Variant identity (merged with `origin/feat/base-image`, with the overlay directories of the system-config,
-  ujust-recipes and installer branches): `bst show oci/keel.bst` and `oci/keel-nvidia.bst` (with the option)
+  ujust-recipes branches): `bst show oci/keel.bst` and `oci/keel-nvidia.bst` (with the option)
   resolve. `bst build keel/os-release.bst`: the plain output is byte-identical to the output before the
   change (`diff -r --no-dereference`), and with the option only `PRETTY_NAME`, `IMAGE_ID`, `IMAGE_NAME`,
   `IMAGE_REF` and `image-info.json` differ. `ID` and `SYSEXT_LEVEL` are equal. The plain image's cache key for
