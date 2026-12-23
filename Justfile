@@ -47,7 +47,7 @@ bst *ARGS:
 # Resolve the whole element graph without building anything. Fetches the
 # junction sources (Dakota, gnome-build-meta, freedesktop-sdk) on first run.
 # Fails on a missing element, a bad variable or a missing overlay directory
-# (files/hardware, files/network, files/userland, files/just, installer/).
+# (files/hardware, files/network, files/userland, files/just).
 
 # Resolve the element graph without building (bst show), then compare
 # sysext-level with the freedesktop-sdk branch that Dakota tracks
@@ -304,7 +304,7 @@ check-caps image_ref=("localhost/" + image_name + ":" + image_tag):
     sys.exit(1 if bad else 0)
     PY
 
-# Boot a Keel disk image (qcow2 from installer/, #10) in QEMU with UEFI.
+# Boot a Keel disk image (qcow2) in QEMU with UEFI.
 # Optional; not part of CI. Needs qemu-system and OVMF. Ctrl-A X quits.
 # Example: just run-vm out/keel.qcow2
 
