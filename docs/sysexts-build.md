@@ -252,7 +252,7 @@ Dakota's `include/aliases.yml`.
 ## Validation done
 
 On x86_64, with BuildStream 2.8.2 in the bst2 container and the overlay directories of
-PRs #24, #25, #26 and #28 in a scratch copy:
+PRs #24, #25 and #28 in a scratch copy:
 
 - `bst show` resolves all five elements for x86_64 and aarch64.
 - `bst build` of the three core elements succeeds on x86_64 (unpack, version check, install).
