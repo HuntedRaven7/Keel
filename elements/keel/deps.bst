@@ -9,5 +9,4 @@ depends:
   - keel/network.bst
   - keel/userland.bst
   - keel/just.bst
-  - keel/firstboot.bst
   - keel/extra.bst
