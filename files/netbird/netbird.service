@@ -1,0 +1,21 @@
+# Based on Dakota's files/sysext-catalog/netbird.service (MIT), which has no
+# [Install] section; that makes `systemctl enable netbird.service` (used by
+# `ujust netbird`) fail, so it is added here. Disabled by preset.
+# State and the default profile live in /var/lib/netbird. Logs go to the
+# journal (netbird's default is /var/log/netbird/client.log).
+[Unit]
+Description=NetBird client
+Documentation=https://docs.netbird.io/
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+UMask=0077
+ExecStart=/usr/bin/netbird service run --log-file console
+Restart=always
+RestartSec=5
+StateDirectory=netbird
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

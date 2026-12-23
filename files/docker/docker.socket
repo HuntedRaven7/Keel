@@ -1,0 +1,16 @@
+# Adapted from projectbluefin/dakota files/docker/docker.socket (MIT).
+# /run/docker.sock, not /var/run/docker.sock and not Podman's
+# /run/podman/podman.sock, so the two engines do not collide.
+[Unit]
+Description=Docker Socket for the API
+Requires=keel-docker-setup.service
+After=keel-docker-setup.service
+
+[Socket]
+ListenStream=/run/docker.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=docker
+
+[Install]
+WantedBy=sockets.target

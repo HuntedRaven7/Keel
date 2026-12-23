@@ -1,0 +1,2 @@
+# Disabled until `ujust netbird` enables it.
+disable netbird.service

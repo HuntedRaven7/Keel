@@ -1,0 +1,45 @@
+# Writes usr/lib/extension-release.d/extension-release.%{extension} into the
+# install root of a sysext element. Adapted from Dakota's
+# include/sysext-release.yml (MIT).
+#
+# An element sets, in its own variables:
+#   extension:         the sysext name and the image name (keel-<name>):
+#                      keel-docker, keel-tailscale, keel-netbird, keel-k3s or
+#                      keel-kubeadm. The file name has to be
+#                      extension-release.<name> for the image <name>.raw.
+#   extension-version: SYSEXT_VERSION_ID, the version of the shipped software.
+# and may set extension-reload-manager ('1' asks PID 1 to reload after a
+# merge so new system units are found; default '1').
+#
+# Use it as:
+#   (@): include/sysext-release.yml       at the top level of the element
+# and add install commands with `(>)` so these are kept. The element's own
+# build-depends must be extended with `(>)` too, as a plain list replaces this one.
+#
+# Only the application files and this descriptor go into the image: do not
+# `depends:` on a runtime stack, or checking the artifact out would carry it
+# into the sysext too.
+build-depends:
+  - dakota.bst:core/sandbox-tools.bst
+
+variables:
+  (@): include/sysext-variables.yml
+  strip-binaries: ''
+  extension-reload-manager: '1'
+
+config:
+  install-commands:
+    - |
+      dir="%{install-root}%{indep-libdir}/extension-release.d"
+      install -d "${dir}"
+      {
+        echo "ID=%{sysext-os-id}"
+        echo "SYSEXT_LEVEL=%{sysext-level}"
+        echo "SYSEXT_ID=%{extension}"
+        echo "SYSEXT_VERSION_ID=%{extension-version}"
+        echo "ARCHITECTURE=%{sysext-arch}"
+        if [ '%{extension-reload-manager}' = 1 ]; then
+          echo "EXTENSION_RELOAD_MANAGER=1"
+        fi
+      } >"${dir}/extension-release.%{extension}"
+      chmod 0644 "${dir}/extension-release.%{extension}"
